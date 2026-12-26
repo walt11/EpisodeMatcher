@@ -1,0 +1,6 @@
+Episode Matcher 2.1.0 • build 20100 • Apple Silicon • macOS 26+
+Developer ID signed and notarized. The installer includes a stapled ticket.
+77 source tests passed. The packaged app passed the synthetic dry-run scan,
+selected-only rename, Keychain, Aqua and dependency checks on Apple Silicon.
+The matching engine and plan format remain at version 1.3.0.
+The first update-enabled release requires a manual install for 2.0.x users.

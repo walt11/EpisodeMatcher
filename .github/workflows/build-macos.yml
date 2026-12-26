@@ -1,0 +1,25 @@
+name: Build standalone macOS app
+"on":
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+      - name: Verify runner and install build-only Python/Tk
+        run: |
+          test "$(uname -m)" = arm64
+          brew install python@3.12 python-tk@3.12 gnupg
+      - name: Build, verify, and package
+        run: bash scripts/build_macos.sh
+      - name: Upload verified disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: EpisodeMatcher-macOS-arm64
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14

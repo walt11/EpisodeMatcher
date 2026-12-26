@@ -1,0 +1,27 @@
+EPISODE MATCHER — Apple Silicon Mac
+==================================
+
+1. Drag Episode Matcher.app onto the Applications shortcut.
+2. Open the app from Applications.
+3. In Settings, add your TMDB read token (or API key) and OpenSubtitles API key.
+   If your old CLI login was saved in Keychain, leave username/password blank.
+4. Enter the show, season and video folder, then Scan episodes.
+5. Review matches. Uncertain files are skipped unless explicitly approved.
+   Confirm the exact destination paths before Rename files.
+
+No Terminal, Python, Homebrew, FFmpeg or existing project is required
+on the Mac that INSTALLS the compiled application.
+
+The first audio-matching scan may download a Whisper model. Cached models
+are reused. Reference downloads require internet and OpenSubtitles quota.
+Season data and plans are saved in:
+  ~/Library/Application Support/Episode Matcher/work/automatic
+
+Updates
+Use Episode Matcher > Check for Updates to look for a new GitHub release.
+Automatic checks run daily while the app is open. Toggle them in the
+Episode Matcher menu. You choose when to install a signed update.
+Download official builds from https://github.com/walt11/EpisodeMatcher/releases.
+
+Third-party notices and exact FFmpeg sources are provided on this image.
+FFmpeg is an independent executable; no external libraries are required.

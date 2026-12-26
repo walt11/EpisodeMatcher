@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+vendor="$PWD/.build/sparkle"
+mkdir -p "$vendor"
+archive="$vendor/sparkle.tar.xz"
+if [[ ! -f "$archive" ]]; then
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 \
+    https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz -o "$archive.tmp"
+  mv "$archive.tmp" "$archive"
+fi
+echo "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  $archive" | shasum -a 256 -c -
+tar -xf "$archive" -C "$vendor"
+frameworks="$1/Contents/Frameworks"
+ditto "$vendor/Sparkle.framework" "$frameworks/Sparkle.framework"
+xcrun clang -fobjc-arc -fmodules -arch arm64 -mmacosx-version-min=26.0 -dynamiclib \
+  -F"$vendor" -framework Cocoa -framework Sparkle -Wl,-rpath,@loader_path \
+  -install_name @rpath/EMUpdates.dylib native/Updates.m -o "$frameworks/EMUpdates.dylib"
