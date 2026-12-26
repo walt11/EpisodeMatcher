@@ -265,7 +265,7 @@ def command(q):
                 plan = em.json_read(path)
                 meta = plan["metadata"]
                 journals = sorted(path.parent.glob("*/rename-journal.jsonl"), key=lambda j:j.stat().st_mtime, reverse=True)
-                results.append(dict(path=str(path), title=em.show_name(meta), season=meta["season"],
+                results.append(dict(path=str(path), folder=plan.get("input",""), title=em.show_name(meta), season=meta["season"],
                                     count=len(plan["rows"]), date=path.stat().st_mtime,
                                     journals=[str(p) for p in journals]))
             except (ValueError, KeyError, OSError):

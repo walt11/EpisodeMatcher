@@ -1,4 +1,4 @@
-Episode Matcher 3.0.0 • build 30000 • Apple Silicon • macOS 26+
+Episode Matcher 3.1.0 • build 30100 • Apple Silicon • macOS 26+
 The native SwiftUI app launches a bundled Python worker. The original
 plan version remains readable. No system Python or Tk install is needed.
 
@@ -12,7 +12,9 @@ Verification on the M1 build Mac
 * Synthetic MKV scan, timed evidence, history, sidecars, DVD order and
   explicit rename followed by undo passed with isolated test data.
 * Whisper small on Metal found 82 matching phrases in generated speech.
-* The macOS media framework decoded the temporary preview format.
+* Native tests covered individual videos, folder selection, exclusions,
+  uncertain matches, duplicate assignments and review drafts.
+* Inspected setup, file selection and review at two window sizes.
 
 Still to verify with user data
 Live TMDB and OpenSubtitles account access, real disc and NAS workflows,

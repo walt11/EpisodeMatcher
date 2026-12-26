@@ -4,132 +4,207 @@ import UserNotifications
 struct QueueView: View {
   @EnvironmentObject var s: Store
   var body: some View {
-    if s.jobs.isEmpty {
-      ContentUnavailableView(
-        "Queue is empty", systemImage: "square.stack",
-        description: Text("Use Add to Queue for each season. Completed scans appear in History."))
+    if s.jobs.isEmpty && s.completed.isEmpty {
+      EmptyPane(
+        icon: "square.stack.3d.up", title: "No seasons in the queue",
+        detail:
+          "Choose your videos and select Add to Queue for each season. Run them together when you’re ready.",
+        action: "Set Up Scan"
+      ) { s.page = .scan }
     } else {
-      VStack {
-        List {
-          ForEach(s.jobs) { j in
+      VStack(spacing: 0) {
+        if s.isScan, let task = s.jobs.first {
+          VStack(alignment: .leading, spacing: 9) {
             HStack {
-              Poster(path: j.poster, width: 48, height: 68)
-              VStack(alignment: .leading) {
-                Text(j.title + " • Season \(j.season)").font(.headline)
-                Text(j.folder).foregroundStyle(.secondary)
-                if !j.files.isEmpty { Text("\(j.files.count) selected files") }
-              }
+              Text(s.paused ? "Paused" : "Scanning \(task.title) · Season \(task.season)").font(
+                .title3.bold())
               Spacer()
-              if j.id == s.jobs.first?.id && s.running {
-                ProgressView().controlSize(.small)
-              } else {
-                Button("Remove") { s.jobs.removeAll { $0.id == j.id } }
+              TaskControls()
+            }
+            ProgressView(value: s.progress)
+            Text(s.status).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+          }.padding(20).background(.bar)
+        }
+        List {
+          if !s.jobs.isEmpty {
+            Section("Up next") {
+              ForEach(s.jobs) { job in
+                HStack(spacing: 12) {
+                  JobTitle(job: job)
+                  Spacer()
+                  if job.id == s.jobs.first?.id && s.running {
+                    Label(
+                      s.paused ? "Paused" : "In progress",
+                      systemImage: s.paused ? "pause.circle" : "waveform"
+                    ).foregroundStyle(.tint)
+                  } else {
+                    Button("Edit…") {
+                      s.setup(job)
+                      s.jobs.removeAll { $0.id == job.id }
+                    }.help("Return this season to setup and remove it from the queue").disabled(
+                      s.running)
+                    Button("Remove", systemImage: "xmark.circle") {
+                      s.jobs.removeAll { $0.id == job.id }
+                    }.labelStyle(.iconOnly).help("Remove from queue")
+                  }
+                }.padding(.vertical, 6)
+              }.onMove { source, to in
+                if !s.running { s.jobs.move(fromOffsets: source, toOffset: to) }
               }
-            }.padding(.vertical, 4)
+            }
+          }
+          if !s.completed.isEmpty {
+            Section("Completed this session") {
+              ForEach(s.completed) { item in
+                HStack(spacing: 12) {
+                  JobTitle(job: item.job)
+                  Spacer()
+                  Text("\(item.count) videos").foregroundStyle(.secondary)
+                  Button(s.fresh.contains(item.path) ? "Review Matches" : "View Scan") {
+                    s.openPlan(item.path)
+                  }.disabled(s.active)
+                }.padding(.vertical, 6)
+              }
+            }
           }
         }
+        Divider()
         HStack {
-          Text("Each scan saves a separate plan. Nothing is renamed automatically.")
-            .foregroundStyle(.secondary)
+          Button("Add Season…", systemImage: "plus") { s.resetScan() }
           Spacer()
-          Button("Run Queue") { s.runQueue() }.buttonStyle(.borderedProminent).disabled(
-            s.active || s.running)
-        }.padding()
+          Text("Scan only. You approve renames.").foregroundStyle(.secondary)
+          if !s.jobs.isEmpty && !s.running {
+            Button("Run Queue", systemImage: "play.fill") { s.runQueue() }.disabled(s.active)
+              .buttonStyle(.borderedProminent)
+          }
+        }.padding().background(.bar)
       }
+    }
+  }
+}
+struct JobTitle: View {
+  var job: Job
+  var body: some View {
+    Poster(path: job.poster, width: 40, height: 56)
+    VStack(alignment: .leading, spacing: 5) {
+      Text(job.title + " · Season \(job.season)").font(.headline).lineLimit(1)
+      FinderLink(path: job.folder)
+      Text(
+        job.files.isEmpty
+          ? job.recursive ? "Entire folder and subfolders" : "Top-level files"
+          : "\(job.files.count) videos selected"
+      ).foregroundStyle(.secondary).font(.caption)
     }
   }
 }
 struct Watches: View {
   @EnvironmentObject var s: Store
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Watch folders while Episode Matcher is open").font(.title2.bold())
-      Text(
-        "Add a season from New Scan. Existing and new MKVs are scanned after two stable checks 30 seconds apart. Review completed scans in History. Online lookups may consume subtitle quota."
-      ).foregroundStyle(.secondary)
-      List {
-        ForEach(s.watches) { job in
-          HStack {
-            VStack(alignment: .leading) {
-              Text(job.title + " • Season \(job.season)").font(.headline)
-              Text(job.folder)
-              Text("\(job.observed.count) files queued since adding this folder").foregroundStyle(
-                .secondary)
-            }
-            Spacer()
-            Button("Stop Watching") { s.watches.removeAll { $0.id == job.id } }
+    if s.watches.isEmpty {
+      EmptyPane(
+        icon: "folder.badge.gearshape", title: "Watch a season folder",
+        detail:
+          "Select a folder and series in Set Up Scan. Choose Watch This Folder from the menu beside Scan Season to scan new files automatically.",
+        action: "Set Up Scan"
+      ) { s.page = .scan }
+    } else {
+      VStack(alignment: .leading, spacing: 0) {
+        PanelHeader(
+          title: "Automatic scans",
+          hint:
+            "Files are queued after two stable checks, 30 seconds apart. Downloads can use your subtitle allowance. Review the results before renaming."
+        ).padding(20)
+        List {
+          ForEach(s.watches) { job in
+            HStack(spacing: 12) {
+              JobTitle(job: job)
+              Spacer()
+              Text("\(job.observed.count) seen").foregroundStyle(.secondary)
+              Button("Stop Watching") { s.watches.removeAll { $0.id == job.id } }
+            }.padding(.vertical, 6)
           }
         }
-      }.overlay {
-        if s.watches.isEmpty { ContentUnavailableView("No watched folders", systemImage: "eye") }
+        HStack {
+          Button("Set Up Another Folder…") { s.resetScan() }
+          Spacer()
+          Button("View Scan History") { s.page = .history }
+        }.padding()
       }
-      Button("New Scan") { s.page = .scan }
-    }.padding(24)
+    }
   }
 }
 struct HistoryView: View {
   @EnvironmentObject var s: Store
+  @State var filter = ""
   var body: some View {
-    VStack {
+    let matches = s.history.filter {
+      filter.isEmpty || $0.text("title").localizedCaseInsensitiveContains(filter)
+    }
+    VStack(spacing: 0) {
       HStack {
-        Text("Current scans can be approved. Rescan older plans to make changes.").foregroundStyle(
-          .secondary)
+        TextField("Filter by series", text: $filter).textFieldStyle(.roundedBorder).frame(
+          maxWidth: 300)
         Spacer()
-        Button("Refresh", systemImage: "arrow.clockwise") { s.refreshHistory() }
-        Button("Open Cache") {
+        Button("Show Cache in Finder", systemImage: "folder") {
           NSWorkspace.shared.open(appSupport.appendingPathComponent("work/automatic"))
         }
       }.padding()
-      List(s.history.indices, id: \.self) { i in
-        let h = s.history[i]
-        VStack(alignment: .leading, spacing: 8) {
-          HStack {
-            VStack(alignment: .leading) {
-              Text(h.text("title") + " • Season \(h.int("season"))").font(.headline)
-              Text(
-                Date(timeIntervalSince1970: h.num("date")).formatted()
-                  + " • \(h.int("count")) videos"
-              ).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button("Review") {
-              s.perform("open", ["plan": h.text("path")]) {
-                s.display($0, history: !s.fresh.contains(h.text("path")))
+      Divider()
+      if s.history.isEmpty && s.busy == "history" {
+        ProgressView("Loading scans…").frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if s.history.isEmpty {
+        EmptyPane(
+          icon: "clock.arrow.circlepath", title: "No saved scans",
+          detail: "Each scan appears here with its results and a record of any changes you make.",
+          action: "Set Up Scan"
+        ) { s.page = .scan }
+      } else {
+        List(matches.indices, id: \.self) { i in
+          let h = matches[i]
+          let path = h.text("path")
+          let fresh = s.fresh.contains(path)
+          let journals = h["journals"] as? [String] ?? []
+          VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 12) {
+              Image(systemName: fresh ? "list.bullet.clipboard" : "clock").font(.title2)
+                .foregroundStyle(fresh ? Color.accentColor : .secondary)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(h.text("title") + " · Season \(h.int("season"))").font(.headline).lineLimit(1)
+                Text(
+                  Date(timeIntervalSince1970: h.num("date")).formatted()
+                    + " · \(h.int("count")) videos"
+                ).foregroundStyle(.secondary).font(.callout)
+                if !h.text("folder").isEmpty { FinderLink(path: h.text("folder")) }
               }
+              Spacer()
+              Button("Set Up Rescan") { s.rescan(path) }
+              Button(fresh ? "Review Matches" : "View Results") { s.openPlan(path) }
             }
-            Button("Rescan") {
-              s.perform("open", ["plan": h.text("path")]) { result in
-                let plan = result.obj("plan")
-                let meta = plan.obj("metadata")
-                var job = Job()
-                job.title = meta.text("show")
-                job.showID = meta.int("tmdb_id")
-                job.poster = meta.text("poster")
-                job.season = meta.int("season")
-                job.folder = plan.text("input")
-                job.output = plan.text("output")
-                s.job = job
-                s.query = job.title
-                s.page = .scan
-              }
+            ForEach(journals, id: \.self) { j in
+              let rename = URL(fileURLWithPath: j).deletingLastPathComponent().lastPathComponent
+                .hasPrefix("rename-")
+              HStack {
+                Button(
+                  rename ? "Show Rename Journal" : "Show Recovery Journal", systemImage: "doc.text"
+                ) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: j)]) }
+                .buttonStyle(.link).help(j)
+                Spacer()
+                if rename {
+                  Button("Preview Undo…", systemImage: "arrow.uturn.backward") {
+                    s.reviewChanges(undo: j, path: path)
+                  }
+                }
+              }.padding(.leading, 36)
             }
-          }
-          ForEach(h["journals"] as? [String] ?? [], id: \.self) { j in
-            HStack {
-              let name = URL(fileURLWithPath: j).deletingLastPathComponent().lastPathComponent
-              Button("Show " + name + " journal", systemImage: "doc.text") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: j)])
-              }
-              if name.hasPrefix("rename-") {
-                Button("Preview Undo…") { s.reviewChanges(undo: j, path: h.text("path")) }
-              }
-            }
-          }
-        }.padding(.vertical, 7)
-      }.overlay {
-        if s.history.isEmpty { ContentUnavailableView("No saved scans", systemImage: "clock") }
+          }.padding(.vertical, 9)
+        }.disabled(s.active).overlay {
+          if matches.isEmpty { ContentUnavailableView.search(text: filter) }
+        }
+        Divider()
+        Text("Older scans are read-only. Set up a rescan to check the files again.").font(.callout)
+          .foregroundStyle(.secondary).padding()
       }
-    }.disabled(s.active)
+    }
   }
 }
 struct Preferences: View {
@@ -140,74 +215,107 @@ struct Preferences: View {
   @State var username = ""
   @State var password = ""
   @State var message = ""
+  @State var failed = false
+  @State var useKey = false
+  @State var checked = false
   @AppStorage("notify") var notify = false
   @AppStorage("appearance") var appearance = "System"
   var body: some View {
-    TabView {
+    TabView(selection: $s.settingsTab) {
       Form {
-        Section("TMDB") {
-          SecureField("Read token", text: $token)
-          SecureField("API key instead", text: $key)
+        Section {
+          Picker("Credential", selection: $useKey) {
+            Text("Read token").tag(false)
+            Text("API key").tag(true)
+          }.pickerStyle(.segmented)
+          if useKey {
+            SecureField("TMDB API key", text: $key)
+          } else {
+            SecureField("Read access token", text: $token)
+          }
+          Link(
+            "Get TMDB credentials",
+            destination: URL(string: "https://www.themoviedb.org/settings/api")!)
+        } header: {
+          Text("TMDB · Series search and episode details")
         }
-        Section("OpenSubtitles") {
-          SecureField("Application key", text: $subtitle)
+        Section {
+          SecureField("Application API key", text: $subtitle)
           TextField("Username", text: $username)
           SecureField("Password", text: $password)
+          Text("Optional with local subtitles. For a new login, enter all three fields.")
+            .foregroundStyle(.secondary)
+        } header: {
+          Text("OpenSubtitles · Online subtitle downloads")
         }
-        Text(
-          "Leave fields blank to reuse saved credentials. Account information is stored in macOS Keychain."
-        ).foregroundStyle(.secondary)
-        HStack {
-          Button("Check Keychain") { request("check") }
-          Spacer()
-          Button("Validate & Save") {
-            request(
-              "save",
-              [
-                "TMDB_TOKEN": token, "TMDB_API_KEY": key, "OPENSUBTITLES_API_KEY": subtitle,
-                "username": username, "password": password,
-              ])
-          }.buttonStyle(.borderedProminent)
-        }.disabled(s.active)
-        Text(message).textSelection(.enabled)
+        Text("Credentials stay in macOS Keychain. Leave fields blank to reuse saved values.")
+          .foregroundStyle(.secondary)
         Text("This product uses the TMDB API but is not endorsed or certified by TMDB.").font(
           .caption)
-      }.tabItem { Label("Accounts", systemImage: "key") }
+      }.safeAreaInset(edge: .bottom) {
+        VStack(spacing: 10) {
+          feedback
+          HStack {
+            Button("Check Keychain") { request("check") }
+            Spacer()
+            Button("Validate & Save") {
+              request(
+                "save",
+                [
+                  "TMDB_TOKEN": useKey ? "" : token, "TMDB_API_KEY": useKey ? key : "",
+                  "OPENSUBTITLES_API_KEY": subtitle, "username": username, "password": password,
+                ])
+            }.buttonStyle(.borderedProminent)
+          }.disabled(s.active)
+        }.padding().background(.bar)
+      }.tabItem { Label("Accounts", systemImage: "key") }.tag(0)
       Form {
-        Section("Local speech recognition") {
+        Section("Speech recognition") {
           ModelPicker()
           Text(
-            "Cached models: "
-              + (s.models.isEmpty ? "None detected" : s.models.joined(separator: ", ")))
+            "Smaller models use less storage. Whisper downloads once per model and transcribes audio locally."
+          ).foregroundStyle(.secondary)
+          LabeledContent(
+            "Downloaded models",
+            value: checked
+              ? (s.models.isEmpty ? "None" : s.models.joined(separator: ", ")) : "Not checked")
           HStack {
-            Button("Refresh") { request("models") }
-            Button("Download Model") { request("download", ["model": s.job.model]) }.disabled(
-              s.models.contains(s.job.model))
-          }.disabled(s.active)
-          if s.busy == "download" { Button("Cancel Download") { s.stop() } }
-          Text(message).textSelection(.enabled)
-          Text("Whisper models download from Hugging Face. Audio stays on this Mac.").font(.caption)
+            Button("Refresh") { request("models") }.disabled(s.active)
+            Spacer()
+            if s.busy == "download" {
+              Button("Cancel Download") { s.stop() }
+            } else {
+              Button(s.models.contains(s.job.model) ? "Downloaded" : "Download \(s.job.model)") {
+                request("download", ["model": s.job.model])
+              }.disabled(s.active || s.models.contains(s.job.model))
+            }
+          }
+          feedback
         }
-        Section("Last reported OpenSubtitles quota") { Text(s.quota) }
-      }.tabItem { Label("Speech & Data", systemImage: "waveform") }
+        Section("OpenSubtitles") {
+          LabeledContent("Last reported quota", value: s.quota)
+        }
+      }.tabItem { Label("Speech & Data", systemImage: "waveform") }.tag(1)
       Form {
-        Picker("Appearance", selection: $appearance) {
-          ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-        }.onChange(of: appearance) { _, value in setAppearance(value) }
-        Toggle("Notify when a scan finishes", isOn: $notify).onChange(of: notify) { _, on in
-          if on {
-            Task {
-              notify =
-                (try? await UNUserNotificationCenter.current().requestAuthorization(options: [
-                  .alert, .sound,
-                ])) ?? false
+        Section("Appearance") {
+          Picker("Theme", selection: $appearance) {
+            ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
+          }.pickerStyle(.segmented).onChange(of: appearance) { _, value in setAppearance(value) }
+          Toggle("Notify me when a scan finishes", isOn: $notify).onChange(of: notify) { _, on in
+            if on {
+              Task {
+                notify =
+                  (try? await UNUserNotificationCenter.current().requestAuthorization(options: [
+                    .alert, .sound,
+                  ])) ?? false
+              }
             }
           }
         }
-        Section("Updates") {
-          Text(
-            "Episode Matcher "
-              + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""))
+        Section("Software updates") {
+          LabeledContent(
+            "Episode Matcher",
+            value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
           Toggle(
             "Automatically check for updates",
             isOn: Binding(
@@ -218,18 +326,36 @@ struct Preferences: View {
               }))
           Button("Check for Updates…") { EMCheck() }.disabled(s.active)
         }.disabled(!s.updateReady)
-      }.tabItem { Label("General", systemImage: "gearshape") }
-    }.formStyle(.grouped).padding().frame(width: 570, height: 570)
+      }.tabItem { Label("General", systemImage: "gearshape") }.tag(2)
+    }.formStyle(.grouped).frame(width: 555, height: 545)
+      .onChange(of: s.settingsTab) { _, tab in
+        message = ""
+        if tab == 1 && !checked && !s.active { request("models") }
+      }
+  }
+  @ViewBuilder var feedback: some View {
+    if !message.isEmpty {
+      HStack {
+        if ["download", "save", "check", "models"].contains(s.busy) {
+          ProgressView().controlSize(.small)
+        }
+        Text(message).foregroundStyle(failed ? Color.orange : Color.primary).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
   }
   func request(_ op: String, _ args: JSON = [:]) {
-    message = "Working…"
+    failed = false
+    message =
+      op == "download"
+      ? "Downloading \(s.job.model)…" : op == "save" ? "Verifying credentials…" : "Checking…"
     Task {
       do {
         let result = try await s.call(op, args)
         message = result.text("message")
         if let models = result["models"] as? [String] {
           s.models = models
-          message = "Model cache refreshed."
+          checked = true
         }
         if op == "save" {
           token = ""
@@ -237,8 +363,12 @@ struct Preferences: View {
           subtitle = ""
           username = ""
           password = ""
+          s.searchIssue = ""
         }
-      } catch { message = error.localizedDescription }
+      } catch {
+        message = error.localizedDescription
+        failed = true
+      }
     }
   }
 }

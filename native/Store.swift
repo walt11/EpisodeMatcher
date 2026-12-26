@@ -27,11 +27,11 @@ struct Job: Codable, Identifiable {
   }
 }
 enum Page: String, CaseIterable {
-  case scan = "New Scan"
-  case review = "Review"
-  case queue = "Queue"
-  case history = "History"
-  case watch = "Watch Folders"
+  case scan = "Set Up Scan"
+  case review = "Review Matches"
+  case queue = "Scan Queue"
+  case history = "Scan History"
+  case watch = "Watched Folders"
   case log = "Activity"
   var icon: String {
     switch self {
@@ -62,6 +62,20 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
 @MainActor final class Store: ObservableObject {
   @Published var page: Page = .scan
   @Published var job = Job()
+  @Published var inventory = [MediaFile]()
+  @Published var included = Set<String>()
+  @Published var indexing = false
+  @Published var folderError = ""
+  @Published var fileSelection = Set<String>()
+  @Published var confirmReset = false
+  @Published var optionsOpen = false
+  @Published var searchIssue = ""
+  @Published var completed = [FinishedScan]()
+  @Published var skipped = Set<Int>()
+  @Published var settingsTab = 0
+  var drafts = [String: ReviewDraft]()
+  var indexTask: Task<Void, Never>?
+  var indexID = UUID()
   @Published var query = ""
   @Published var shows = [JSON]()
   @Published var jobs = [Job]() { didSet { save(jobs, "queue") } }
@@ -249,11 +263,27 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     signal(SIGTERM)
   }
   func lookup() {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !active, !term.isEmpty else { return }
     shows = []
+    searchIssue = ""
     job.showID = 0
-    perform("search", ["query": query]) { result in
-      self.shows = result.list("shows")
-      if self.shows.count == 1 { self.choose(self.shows[0]) }
+    Task {
+      do {
+        let found = try await call("search", ["query": term])
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines) == term else { return }
+        shows = found.list("shows")
+        if shows.count == 1 {
+          choose(shows[0])
+        } else if shows.isEmpty {
+          searchIssue = "No series found. Try a shorter title or add a year."
+        }
+      } catch {
+        if !cancelling {
+          searchIssue = error.localizedDescription
+          note(searchIssue)
+        }
+      }
     }
   }
   func choose(_ show: JSON) {
@@ -264,13 +294,18 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     shows = []
   }
   func add(_ mode: String) {
-    guard job.showID > 0, !job.folder.isEmpty else {
-      error = "Find a series and choose a video folder."
+    guard ready else {
+      error = nextStep
       return
     }
     var next = job
     next.id = UUID()
+    next.files = included.sorted()
     if mode == "watch" {
+      guard allFolder else {
+        error = "Select the entire folder to watch it."
+        return
+      }
       next.files = []
       if watches.contains(where: { $0.folder == next.folder }) {
         error = "That folder is already watched."
@@ -279,18 +314,29 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
       watches.append(next)
       page = .watch
     } else {
+      if jobs.contains(where: {
+        $0.showID == next.showID && $0.season == next.season && $0.folder == next.folder
+          && Set($0.files) == Set(next.files)
+      }) {
+        page = .queue
+        if mode == "scan" { runQueue() } else { note("This season is already queued.") }
+        return
+      }
       jobs.append(next)
       if mode == "scan" {
         runQueue()
       } else {
+        page = .queue
         note("Added \(next.title) • Season \(next.season) to queue")
       }
     }
   }
   func display(_ result: JSON, history: Bool = false) {
+    if fresh.contains(planPath) && !historical { drafts[planPath] = ReviewDraft(store: self) }
     plan = result.obj("plan")
     planPath = result.text("path")
     historical = history
+    skipped = []
     verified = [:]
     assigned = [:]
     dvd = ""
@@ -301,7 +347,10 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
         assigned[String(row.int("id"))] = row.list("candidates").first?.int("episode")
       }
     }
-    focus = rows.first?.int("id") ?? 0
+    focus =
+      rows.first(where: { $0.text("status") != "high" })?.int("id") ?? rows.first?.int("id") ?? 0
+    pattern = UserDefaults.standard.string(forKey: "pattern") ?? defaultPattern
+    if !history, let draft = drafts[planPath] { draft.restore(self) }
     page = .review
   }
   func runQueue(background: Bool = false) {
@@ -315,8 +364,12 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
           note("Scanning \(current.title) • Season \(current.season)")
           let result = try await call("scan", current.request)
           fresh.insert(result.text("path"))
+          completed.insert(
+            FinishedScan(
+              job: current, path: result.text("path"), count: result.obj("plan").list("rows").count),
+            at: 0)
           jobs.removeFirst()
-          if jobs.isEmpty && !background { display(result) }
+          if jobs.isEmpty && !background && page == .queue { display(result) }
           note("Completed \(current.title) • Season \(current.season) • Saved in History")
           notify("\(current.title) • Season \(current.season) ready to review")
           if jobs.isEmpty { break }
@@ -382,9 +435,13 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     let request = pending
     confirm = false
     fresh.remove(request.text("plan"))
-    historical = true
-    assigned = [:]
-    verified = [:]
+    drafts[request.text("plan")] = nil
+    if request.text("plan") == planPath {
+      historical = true
+      assigned = [:]
+      verified = [:]
+      skipped = []
+    }
     UserDefaults.standard.set(pattern, forKey: "pattern")
     perform("apply", request) { result in
       self.journal = result.text("journal")
