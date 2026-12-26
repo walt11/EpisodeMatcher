@@ -5,9 +5,12 @@ EPISODE MATCHER — Apple Silicon Mac
 2. Open the app from Applications.
 3. In Settings, add your TMDB read token (or API key) and OpenSubtitles API key.
    If your old CLI login was saved in Keychain, leave username/password blank.
-4. Enter the show, season and video folder, then Scan episodes.
+4. Enter the show, season and video folder, then Scan Season.
 5. Review matches. Uncertain files are skipped unless explicitly approved.
-   Confirm the exact destination paths before Rename files.
+   Confirm the exact destination paths before Rename Files.
+
+Use History to review saved scans or preview undo for completed changes.
+Watch folders scan while the app runs. They never rename automatically.
 
 No Terminal, Python, Homebrew, FFmpeg or existing project is required
 on the Mac that INSTALLS the compiled application.

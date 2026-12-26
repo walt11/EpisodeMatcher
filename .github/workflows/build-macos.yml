@@ -10,10 +10,10 @@ jobs:
     steps:
       - name: Check out project
         uses: actions/checkout@v4
-      - name: Verify runner and install build-only Python/Tk
+      - name: Verify runner and install build-only Python
         run: |
           test "$(uname -m)" = arm64
-          brew install python@3.12 python-tk@3.12 gnupg
+          brew install python@3.12 gnupg
       - name: Build, verify, and package
         run: bash scripts/build_macos.sh
       - name: Upload verified disk image

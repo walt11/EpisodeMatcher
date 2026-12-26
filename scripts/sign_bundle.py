@@ -27,4 +27,5 @@ containers = (f for f in frameworks.rglob("*") if f.suffix in {".framework", ".a
 for folder in sorted(containers, key=lambda p: -len(p.parts)):
     if not folder.is_symlink():
         sign(folder)
+sign(app / "Contents/MacOS/EpisodeWorker")
 sign(app)

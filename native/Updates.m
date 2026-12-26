@@ -1,7 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Sparkle/Sparkle.h>
 
-// Tk drives the Cocoa run loop. All calls into Sparkle stay on that thread.
+// All calls into Sparkle stay on that thread.
 @interface EMUpdates : NSObject <SPUUpdaterDelegate>
 @property BOOL busy;
 @property (copy) void (^resume)(void);

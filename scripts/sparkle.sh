@@ -13,6 +13,9 @@ echo "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  $archive
 tar -xf "$archive" -C "$vendor"
 frameworks="$1/Contents/Frameworks"
 ditto "$vendor/Sparkle.framework" "$frameworks/Sparkle.framework"
-xcrun clang -fobjc-arc -fmodules -arch arm64 -mmacosx-version-min=26.0 -dynamiclib \
-  -F"$vendor" -framework Cocoa -framework Sparkle -Wl,-rpath,@loader_path \
-  -install_name @rpath/EMUpdates.dylib native/Updates.m -o "$frameworks/EMUpdates.dylib"
+xcrun clang -fobjc-arc -fmodules -arch arm64 -mmacosx-version-min=26.0 -c \
+  -F"$vendor" native/Updates.m -o "$vendor/Updates.o"
+xcrun swiftc -swift-version 5 -O -target arm64-apple-macosx26.0 -parse-as-library \
+  -import-objc-header native/Updates.h -F"$vendor" -framework Sparkle \
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  native/*.swift "$vendor/Updates.o" -o "$1/Contents/MacOS/Episode Matcher"

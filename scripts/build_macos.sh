@@ -15,8 +15,8 @@ if ! xcode-select -p >/dev/null 2>&1; then
   exit 1
 fi
 PYTHON="${EPISODE_MATCHER_BUILD_PYTHON:-/opt/homebrew/bin/python3.12}"
-if [[ ! -x "$PYTHON" ]] || ! "$PYTHON" -c 'import tkinter, platform; assert platform.machine()=="arm64"' >/dev/null 2>&1; then
-  echo "The build needs native Python 3.12 with Tk. On the BUILD machine: brew install python@3.12 python-tk@3.12" >&2
+if [[ ! -x "$PYTHON" ]] || ! "$PYTHON" -c 'import platform; assert platform.machine()=="arm64"' >/dev/null 2>&1; then
+  echo "The build needs native Python 3.12 on Apple Silicon. On the BUILD machine: brew install python@3.12" >&2
   exit 1
 fi
 mkdir -p "$ROOT/.build" "$ROOT/artifacts"
@@ -42,7 +42,7 @@ iconutil -c icns -o "$ROOT/.build/EpisodeMatcher.icns" "$ROOT/.build/EpisodeMatc
   --paths "$ROOT" \
   --add-binary "$MEDIA/ffmpeg:media-tools" \
   --add-binary "$MEDIA/ffprobe:media-tools" \
-  --collect-all faster_whisper --collect-all ctranslate2 \
+  --exclude-module tkinter --collect-all faster_whisper --collect-all ctranslate2 \
   --collect-all av --collect-all tokenizers \
   --collect-all huggingface_hub --collect-data certifi \
   --collect-data onnxruntime --collect-binaries onnxruntime \
@@ -53,6 +53,8 @@ APP="$ROOT/.build/dist/Episode Matcher.app"
 EXE="$APP/Contents/MacOS/Episode Matcher"
 test -x "$EXE"
 VERSION=$("$P" -c 'from updates import VERSION; print(VERSION)')
+WORKER="$APP/Contents/MacOS/EpisodeWorker"
+mv "$EXE" "$WORKER"
 bash scripts/sparkle.sh "$APP"
 "$P" scripts/configure_bundle.py "$APP"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
@@ -67,14 +69,15 @@ file "$EXE"
 "$P" "$ROOT/scripts/audit_bundle.py" "$APP"
 # Verify imports and actual dry-run/selected rename using packaged executable,
 # with no access to the developer PATH, Python env or user API credentials.
-"$P" "$ROOT/scripts/packaged_smoke.py" "$EXE" "$MEDIA/ffmpeg"
+"$P" "$ROOT/scripts/packaged_smoke.py" "$WORKER" "$MEDIA/ffmpeg"
+"$P" scripts/desktop_smoke.py "$WORKER"
+"$EXE" --native-test
 STAGE="$(mktemp -d "$ROOT/.build/dmg-stage.XXXXXX")"
 trap 'rm -rf -- "$STAGE"' EXIT
 ditto "$APP" "$STAGE/Episode Matcher.app"
 ln -s /Applications "$STAGE/Applications"
 mkdir "$STAGE/Third-party notices"
 cp "$ROOT/.build/sparkle/LICENSE" "$STAGE/Third-party notices/Sparkle.txt"
-cp /opt/homebrew/opt/tcl-tk/license.terms "$STAGE/Third-party notices/Tcl-Tk.txt"
 cp "$("$PYTHON" -c 'import sysconfig;print(sysconfig.get_path("stdlib"))')/LICENSE.txt" "$STAGE/Third-party notices/Python.txt"
 cp "$ROOT"/.build/vendor/ffmpeg-*.tar.xz "$STAGE/Third-party notices/"
 cp "$ROOT/.build/vendor/ffmpeg-source.sha256" "$STAGE/Third-party notices/"

@@ -1,0 +1,56 @@
+"""Verify native desktop IPC with isolated fixtures, offline and without secrets."""
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+
+worker=Path(sys.argv[1]).resolve()
+ffmpeg=worker.parents[1]/"Frameworks/media-tools/ffmpeg"
+with tempfile.TemporaryDirectory() as temp:
+    home=Path(temp).resolve()
+    env={"HOME":str(home),"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HF_HUB_OFFLINE":"1"}
+    def run(op, **q):
+        result=subprocess.run([worker,"--desktop"],input=json.dumps(dict(op=op,**q)),text=True,
+                              env=env,stdout=subprocess.PIPE,timeout=90)
+        event=json.loads(result.stdout.splitlines()[-1])
+        assert result.returncode==0,event
+        return event["result"]
+    cache=home/"Library/Application Support/Episode Matcher/work/automatic/tmdb-9876/season-02"
+    cache.mkdir(parents=True)
+    meta=dict(show="Synthetic",year="2025",season=2,tmdb_id=9876,
+              episodes=[dict(episode=i,title=f"Part {i}",runtime=7) for i in (1,2)])
+    (cache/"season.json").write_text(json.dumps(meta))
+    refs=home/"references"
+    refs.mkdir()
+    media=home/"Rips"
+    media.mkdir()
+    for n in (1,2):
+        text=" ".join(random.Random(n).choices([f"word{i}" for i in range(70)],k=400))
+        ref=refs/f"S02E{n:02}.srt"
+        ref.write_text("1\n00:01:05,000 --> 00:04:40,000\n"+text+"\n")
+        subprocess.run([ffmpeg,"-v","error","-f","lavfi","-i","color=size=64x64:rate=1:duration=420",
+                        "-i",ref,"-c:v","ffv1","-c:s","srt",media/f"title{3-n}.mkv"],check=True)
+    sub=media/"title1.en.srt"
+    sub.write_text("keep me")
+    args=dict(folder=str(media),files=[],recursive=True)
+    assert len(run("watch",**args)["files"])==2
+    run("volume",**args)
+    result=run("scan",**args,refs=str(refs),variants=0,model="small",audio="off",device="auto",showID=9876,season=2)
+    rows=result["plan"]["rows"]
+    assert [row["candidates"][0]["episode"] for row in rows]==[2,1],rows
+    assert rows[0]["evidence"]["seconds"]==65
+    assert all(r["status"]=="high" for r in rows)
+    assert run("history")["history"][0]["path"]==result["path"]
+    assert run("open",plan=result["path"])["plan"]==result["plan"]
+    q=dict(plan=result["path"],selection={"1":2},sidecars=True,dvd="2,1",pattern="{code} {title}")
+    preview=run("preview",**q)
+    assert len(preview["actions"])==2
+    applied=run("apply",digest=preview["digest"],**q)
+    assert (media/"S02E01 Part 2.en.srt").read_text()=="keep me" and (media/"title2.mkv").is_file()
+    undo=dict(plan=result["path"],undo=applied["journal"])
+    run("apply",digest=run("preview",**undo)["digest"],**undo)
+    assert sub.read_text()=="keep me" and (media/"title1.mkv").is_file()
+    print("Native worker passed offline scan, evidence, volume, watch, history, naming, sidecar and undo checks.")

@@ -159,9 +159,10 @@ def cmd_search(a):
 def cmd_metadata(a):
     show = tmdb(f"/tv/{a.show_id}", language="en-US")
     season = tmdb(f"/tv/{a.show_id}/season/{a.season}", language="en-US")
-    data = {"show": show["name"], "year": str(show.get("first_air_date") or "")[:4],
+    data = {"poster": show.get("poster_path"), "show": show["name"], "year": str(show.get("first_air_date") or "")[:4],
             "tmdb_id": a.show_id, "season": a.season, "attribution": ATTRIBUTION,
             "episodes": [{"episode": e["episode_number"], "title": e["name"],
+                          "overview": e.get("overview"), "still": e.get("still_path"),
                           "runtime": e.get("runtime"), "tmdb_episode_id": e["id"]}
                          for e in season["episodes"]]}
     validate_metadata(data)
@@ -348,13 +349,22 @@ def select_stream(streams, kind, language, text_only=False):
     return options[0] if options else None
 
 
-def extract_sub(path, streams, language):
+def extract_sub(path, streams, language, samples=None, duration=0):
     stream = select_stream(streams, "subtitle", language, True)
     if not stream:
         return []
     out = run_command(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
                        "-map", f"0:{stream['index']}", "-c:s", "srt", "-f", "srt", "pipe:1"])
-    return subtitle_tokens(out.decode("utf-8", errors="replace"))
+    text = out.decode("utf-8", errors="replace")
+    if samples is not None:
+        from evidence import subtitle_samples
+        cues, removed = subtitle_samples(text, duration)
+        samples.extend(cues)
+        if removed:
+            print(f"Skipped {removed} possible intro or credit cues.")
+        if cues:
+            return [word for _, words in cues for word in words]
+    return subtitle_tokens(text)
 
 
 def choose_audio_device(requested):
@@ -388,7 +398,9 @@ class Audio:
         # Faster-whisper yields segments lazily, so inference errors can
         # happen while iterating. Materialize the entire sample before
         # returning any text, to avoid duplicate partial results on retry.
-        return " ".join(s.text for s in segments)
+        parts = list(segments)
+        self.last_segments = [(getattr(part, "start", 0), part.text) for part in parts]
+        return " ".join(s.text for s in parts)
 
     def _transcribe_waveform(self, waveform, language):
         try:
@@ -404,7 +416,7 @@ class Audio:
         gc.collect()
         return self._infer(waveform, language)
 
-    def transcribe(self, path, streams, duration, language, seconds):
+    def transcribe(self, path, streams, duration, language, seconds, fractions=(.23,.50,.77), samples=None):
         track = select_stream(streams, "audio", language)
         if not track or duration <= 0:
             return []
@@ -413,7 +425,7 @@ class Audio:
         except ImportError:
             raise RuntimeError("Audio matching requires numpy. Run: python -m pip install -r requirements-audio.txt")
         length = min(seconds, duration / 4)
-        offsets = [max(0, min(duration-length, duration*f-length/2)) for f in (.23, .50, .77)]
+        offsets = [max(0, min(duration-length, duration*f-length/2)) for f in fractions]
         tokens = []
         for idx, off in enumerate(offsets, 1):
             print(f"    Transcribing audio sample {idx}/{len(offsets)} ({self.device.upper()})...", flush=True)
@@ -431,7 +443,14 @@ class Audio:
             # This avoids the PyAV 19 metadata_errors incompatibility.
             waveform = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
             waveform *= np.float32(1.0 / 32768.0)
-            tokens.extend(subtitle_tokens(self._transcribe_waveform(waveform, language)))
+            self.last_segments = []
+            sample = subtitle_tokens(self._transcribe_waveform(waveform, language))
+            if samples is not None:
+                if self.last_segments:
+                    samples.extend((off+sec, subtitle_tokens(text)) for sec,text in self.last_segments)
+                else:
+                    samples.append((off, sample))
+            tokens.extend(sample)
             print(f"    Sample {idx} complete on {self.device.upper()} in {time.perf_counter()-started:.1f}s.", flush=True)
         print(f"    Transcribed {len(tokens)} dialogue words.", flush=True)
         return tokens
@@ -475,6 +494,9 @@ def cmd_scan(a):
     if not refs:
         print("WARNING: No usable reference subtitles. Runtime suggestions are review-only.")
     files = paths_for(folder, a.recursive)
+    if getattr(a, "selected", None):
+        files = [p for p in files if str(p) in a.selected]
+    desktop = getattr(a, "desktop", False)
     if not files:
         fail("No MKV files found")
     for binary in ("ffprobe", "ffmpeg"):
@@ -482,14 +504,22 @@ def cmd_scan(a):
             fail(f"{binary} missing. Install FFmpeg first.")
     audio = Audio(a.model, a.device)
     rows = []
+    checkpoint = getattr(a, "checkpoint", None)
     for i, path in enumerate(files, 1):
         print(f"[{i}/{len(files)}] {path.name}", flush=True)
+        samples = []
         before = fingerprint(path)
+        if checkpoint:
+            existing = checkpoint.read(path, before)
+            if existing:
+                print(f"Restored scan for {path.name}", flush=True)
+                rows.append({**existing, "id": i})
+                continue
         errors = []
         sidecars = [p.name for p in path.parent.glob(path.stem + ".*")
                     if p != path and p.suffix.lower() in {".srt", ".vtt", ".ass", ".nfo", ".jpg", ".png", ".sub", ".idx"}]
         if sidecars:
-            errors.append("Sidecars are not renamed: " + ", ".join(sidecars))
+            errors.append(("Sidecars available: " if desktop else "Sidecars are not renamed: ") + ", ".join(sidecars))
         duration = 0
         best = rank([], refs, df, meta, duration, "subtitle")
         status, reason = "unmatched", "No dialogue evidence"
@@ -498,7 +528,7 @@ def cmd_scan(a):
             best = rank([], refs, df, meta, duration, "subtitle")
             if refs:
                 try:
-                    tokens = extract_sub(path, streams, a.language)
+                    tokens = extract_sub(path, streams, a.language, samples if desktop else None, duration)
                     if tokens:
                         best = rank(tokens, refs, df, meta, duration, "subtitle")
                 except Exception as e:
@@ -506,7 +536,17 @@ def cmd_scan(a):
                 status, reason = classify(best, complete, duration)
                 if a.audio == "always" or (a.audio == "auto" and status != "high"):
                     try:
-                        tokens = audio.transcribe(path, streams, duration, a.language, a.sample_seconds)
+                        audio_samples = []
+                        tokens = audio.transcribe(path, streams, duration, a.language, a.sample_seconds, samples=audio_samples)
+                        if desktop and duration >= 300 and audio_samples:
+                            first = rank(tokens, refs, df, meta, duration, "audio")
+                            if classify(first, True, duration)[0] != "high":
+                                print("Checking two additional dialogue sections…", flush=True)
+                                audio.transcribe(path, streams, duration, a.language,
+                                                          min(a.sample_seconds, duration*.10),
+                                                          (.365, .635), audio_samples)
+                                audio_samples.sort()
+                                tokens = [w for _, part in audio_samples for w in part]
                         if tokens:
                             alternate = rank(tokens, refs, df, meta, duration, "audio")
                             astatus, areason = classify(alternate, complete, duration)
@@ -515,6 +555,7 @@ def cmd_scan(a):
                                         and best[0]["unique_hits"] >= 35 and alternate[0]["unique_hits"] >= 35)
                             if (priority[astatus], alternate[0]["score"]) > (priority[status], best[0]["score"]):
                                 best, status, reason = alternate, astatus, areason
+                                samples = audio_samples
                             if conflict:
                                 status, reason = "review", "Subtitle and audio identify different episodes"
                     except Exception as e:
@@ -526,6 +567,11 @@ def cmd_scan(a):
             status, reason = "unmatched", "Could not inspect file"
         row = {"id": i, "source": str(path), "fingerprint": before, "duration_seconds": round(duration, 2),
                "status": status, "reason": reason, "candidates": best, "warnings": errors}
+        if desktop:
+            from evidence import annotate
+            annotate(row, samples, refs, df, meta, a.refs)
+            if checkpoint and fingerprint(path) == before:
+                checkpoint.save(path, row)
         rows.append(row)
     mark_duplicates(rows)
     episodes = {e["episode"]: e for e in meta["episodes"]}
@@ -574,7 +620,7 @@ def parse_approvals(values):
     return approvals
 
 
-def actions_for(plan, approvals, only_approved=False):
+def actions_for(plan, approvals, only_approved=False, name_for=None):
     meta = validate_metadata(plan["metadata"])
     episodes = {e["episode"]: e for e in meta["episodes"]}
     allowed = {r["id"] for r in plan["rows"]}
@@ -597,6 +643,8 @@ def actions_for(plan, approvals, only_approved=False):
         if not source.is_absolute() or not source.is_relative_to(folder) or source.suffix.lower() != ".mkv":
             fail(f"Row {rid}: unexpected source path")
         dest = destination(meta, episodes[n], source, root)
+        if name_for:
+            dest = dest.with_name(name_for(episodes[n]))
         selected.append((row, n, source, dest))
     seen_source, seen_dest, seen_episode = set(), set(), set()
     for row, n, source, dest in selected:

@@ -1,6 +1,19 @@
-Episode Matcher 2.1.0 • build 20100 • Apple Silicon • macOS 26+
-Developer ID signed and notarized. The installer includes a stapled ticket.
-77 source tests passed. The packaged app passed the synthetic dry-run scan,
-selected-only rename, Keychain, Aqua and dependency checks on Apple Silicon.
-The matching engine and plan format remain at version 1.3.0.
-The first update-enabled release requires a manual install for 2.0.x users.
+Episode Matcher 3.0.0 • build 30000 • Apple Silicon • macOS 26+
+The native SwiftUI app launches a bundled Python worker. The original
+plan version remains readable. No system Python or Tk install is needed.
+
+Verification on the M1 build Mac
+* 93 source tests passed, including conservative adaptive matching,
+  local reference import, checkpoint invalidation and safe undo.
+* 128 ARM64-compatible native binaries passed the dependency audit.
+* Developer ID signatures verified for the app and installer.
+* Relocated app launched from a copy made from the mounted disk image.
+* The native UI, Sparkle feed check and disposable Keychain test passed.
+* Synthetic MKV scan, timed evidence, history, sidecars, DVD order and
+  explicit rename followed by undo passed with isolated test data.
+* Whisper small on Metal found 82 matching phrases in generated speech.
+* The macOS media framework decoded the temporary preview format.
+
+Still to verify with user data
+Live TMDB and OpenSubtitles account access, real disc and NAS workflows,
+and an actual upgrade from an older installation on a separate Mac.

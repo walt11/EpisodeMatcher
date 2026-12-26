@@ -4,7 +4,7 @@ Build on Apple Silicon with macOS 26, Xcode Command Line Tools and Homebrew. The
 
 ## Build locally
 
-Install the tools once with `brew install python@3.12 python-tk@3.12 gnupg`. Run `bash scripts/build_macos.sh` from the project root. A clean build verifies the FFmpeg release signature, compiles FFmpeg and FFprobe, tests the source, packages the GUI, embeds Sparkle, checks the bundle and exercises a selected-only rename using synthetic MKVs. The default ad-hoc signature is for development. The manual GitHub Actions workflow produces a development artifact.
+Install the tools once with `brew install python@3.12 gnupg`. Run `bash scripts/build_macos.sh` from the project root. A clean build verifies the FFmpeg release signature, compiles FFmpeg and FFprobe, tests the source, compiles the SwiftUI interface and packages the Python worker, embeds Sparkle, checks the bundle and exercises a selected-only rename using synthetic MKVs. The default ad-hoc signature is for development. The manual GitHub Actions workflow produces a development artifact.
 
 To repeat source tests after building, run
 
@@ -15,7 +15,7 @@ PATH="$PWD/.build/vendor/media-tools:$PATH" .build/venv/bin/python -m unittest d
 Optional checks on the packaged app use a temporary Keychain entry and a generated speech sample. The second downloads Whisper weights.
 
 ```bash
-exe=".build/dist/Episode Matcher.app/Contents/MacOS/Episode Matcher"
+exe=".build/dist/Episode Matcher.app/Contents/MacOS/EpisodeWorker"
 "$exe" --check-keychain
 HF_HOME="$PWD/.build/audio-cache" .build/venv/bin/python scripts/audio_smoke.py "$exe"
 ```
@@ -35,7 +35,7 @@ xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait
 # Continue only after Apple accepts the submission.
 xcrun stapler staple "$image"
 bash scripts/prepare_release.sh
-gh release create "v$version" "$image" "$image.sha256" artifacts/appcast.xml Tcl-Tk.txt \
+gh release create "v$version" "$image" "$image.sha256" artifacts/appcast.xml \
   --target "$(git rev-parse HEAD)" --draft --title "Episode Matcher $version" --generate-notes
 # After reviewing the draft
 gh release edit "v$version" --draft=false --latest

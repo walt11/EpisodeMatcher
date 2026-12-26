@@ -1,0 +1,306 @@
+"""One request per native worker. Credentials are only accepted on stdin."""
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+from types import SimpleNamespace as Args
+
+from app_runtime import CACHE
+import episode_matcher as em
+import operations
+
+MODELS = {"tiny","base","small","medium","large-v3","turbo"}
+
+
+def send(**data):
+    print(json.dumps(data, allow_nan=False), file=sys.__stdout__, flush=True)
+
+
+class Progress:
+    def write(self, line):
+        line = line.strip()
+        if not line:
+            return
+        pos = re.match(r"\[(\d+)/(\d+)\]", line)
+        quota = re.search(r"remaining quota: (\d+)", line)
+        if quota:
+            send(quota=int(quota[1]))
+        if pos or line.startswith(("Loading Whisper", "Transcribing", "Sample ", "MPS ", "Checking", "Skipped ", "WARNING", "S0", "Download quota")):
+            send(log=line[:350], progress=(int(pos[1])-1)/int(pos[2]) if pos else None)
+
+    def flush(self):
+        pass
+
+
+def directory(value):
+    if not value:
+        raise ValueError("Choose an existing folder.")
+    p = Path(value)
+    if not p.is_absolute() or not p.is_dir() or p.resolve() != p:
+        raise ValueError(f"Folder unavailable or linked: {p}. Check the volume connection.")
+    return p
+
+
+def local_refs(folder, refs, meta):
+    if not folder.is_dir() or folder.is_symlink():
+        return 0
+    count = 0
+    for p in folder.rglob("*"):
+        if p.suffix.lower() not in {".vtt",".srt",".txt"} or not p.is_file() or p.resolve()!=p:
+            continue
+        codes = em.EP_RE.findall(p.name)
+        if len(codes)!=1 or int(codes[0][0]) != meta["season"] or p.stat().st_size > em.MAX_DOWNLOAD:
+            continue
+        if int(codes[0][1]) not in {e["episode"] for e in meta["episodes"]}:
+            continue
+        try:
+            if len(em.grams(em.subtitle_tokens(em.read_subtitle(p)))) < 80:
+                continue
+        except ValueError:
+            continue
+        dest = refs/p.name
+        if dest.exists():
+            continue
+        with dest.open("xb") as out:
+            out.write(p.read_bytes())
+        count += 1
+    return count
+
+
+def files(q):
+    root = directory(q["folder"])
+    selected = set(q.get("files", []))
+    paths = [p for p in em.paths_for(root, q["recursive"]) if not selected or str(p) in selected]
+    if selected and len(paths) != len(selected):
+        raise ValueError("A selected file is missing or outside the input folder.")
+    return paths
+
+
+class Checkpoint:
+    """Resume only the same queued job, with unchanged settings, metadata and references."""
+    def __init__(self, cache, q, metadata, refs):
+        self.folder = cache/"pending"/operations.digest(q)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(metadata.read_bytes())
+        for path in sorted(refs.rglob("*")):
+            if path.is_file() and not path.is_symlink() and path.stat().st_size <= em.MAX_DOWNLOAD:
+                digest.update(str(path.relative_to(refs)).encode())
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        self.context = digest.hexdigest()
+
+    def file(self, path):
+        return self.folder/(hashlib.sha256(os.fsencode(path)).hexdigest()+".json")
+
+    def read(self, path, fp):
+        try:
+            saved = em.json_read(self.file(path))
+            row = saved["row"]
+            if saved["context"] == self.context and row["source"] == str(path) and row["fingerprint"] == fp:
+                return row
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
+
+    def save(self, path, row):
+        with tempfile.NamedTemporaryFile("w", dir=self.folder, delete=False) as stream:
+            json.dump({"context":self.context,"row":row},stream)
+        os.replace(stream.name, self.file(path))
+
+
+def scan(q):
+    show, season = int(q["showID"]), int(q["season"])
+    if show < 1 or not 0 <= season <= 999 or q["model"] not in MODELS:
+        raise ValueError("Check the series, season or speech model.")
+    if not files(q):
+        raise ValueError("No MKV files found.")
+    output = directory(q["output"]) if q.get("output") else None
+    cache = CACHE / f"tmdb-{show}" / f"season-{season:02d}"
+    refs = cache/"refs-en"
+    refs.mkdir(parents=True, exist_ok=True)
+    metadata = cache/"season.json"
+    old = Path.home()/"Desktop/episode-matcher/work/automatic"/cache.parent.name/cache.name
+    if q.get("importOld") and not metadata.exists() and (old/"season.json").is_file():
+        previous = em.validate_metadata(em.json_read(old/"season.json"))
+        if (previous.get("tmdb_id"), previous["season"]) == (show, season):
+            em.json_write(metadata, previous)
+    if q.get("variants") or not metadata.exists():
+        import episode_matcher_gui as gui
+        gui.load_api_keys(gui.native_keychain())
+    if not metadata.exists():
+        send(log="Getting episode information…")
+        em.cmd_metadata(Args(show_id=show, season=season, out=metadata))
+    meta = em.validate_metadata(em.json_read(metadata))
+    if (meta.get("tmdb_id"), meta["season"]) != (show, season):
+        raise ValueError("Cached show or season mismatch.")
+    if q.get("importOld"):
+        local_refs(old/"refs-en", refs, meta)
+    if q.get("refs"):
+        count = local_refs(directory(q["refs"]), refs, meta)
+        send(log=f"Imported {count} local subtitles")
+    variants = int(q["variants"])
+    if variants not in range(4):
+        raise ValueError("Choose up to three reference versions.")
+    problem = ""
+    if variants:
+        try:
+            em.cmd_fetch(Args(metadata=metadata, refs=refs, language="en", variants=variants))
+        except Exception as exc:
+            problem = str(exc) if isinstance(exc, ValueError) else "Check OpenSubtitles credentials and connectivity."
+            send(log="Using available references. "+problem)
+    if not em.reference_index(refs, meta)[0]:
+        raise ValueError("No usable references. Add local SxxExx subtitles or check Settings. "+problem)
+    runs = cache/"runs"
+    runs.mkdir(exist_ok=True)
+    plan = Path(tempfile.mkdtemp(dir=runs, prefix="scan-"))/"rename-plan.json"
+    checkpoint=Checkpoint(cache,q,metadata,refs)
+    em.cmd_scan(Args(checkpoint=checkpoint, input=q["folder"], metadata=metadata, refs=refs, output=output, plan=plan,
+                     recursive=q["recursive"], selected=q.get("files"), language="en", audio=q["audio"],
+                     model=q["model"], device=q["device"], desktop=True, sample_seconds=120))
+    shutil.rmtree(checkpoint.folder,ignore_errors=True)
+    return {"path":str(plan), "plan":em.json_read(plan)}
+
+
+def access(q):
+    import episode_matcher_gui as gui
+    if q["op"] == "check":
+        gui.keychain_check()
+        return {"message":"Keychain check passed"}
+    backend = gui.native_keychain()
+    gui.load_api_keys(backend)
+    keys = {k: q.get(k,"").strip() or os.environ.get(k,"") for k in gui.SETTINGS_KEYS}
+    if q.get("TMDB_TOKEN"):
+        keys["TMDB_API_KEY"] = ""
+    elif q.get("TMDB_API_KEY"):
+        keys["TMDB_TOKEN"] = ""
+    if not (keys["TMDB_TOKEN"] or keys["TMDB_API_KEY"]):
+        raise ValueError("Enter a TMDB read token or API key.")
+    gui.save_api_keys(None, keys)
+    try:
+        em.tmdb("/configuration")
+    except Exception as exc:
+        raise ValueError("TMDB validation failed. Check the key and network.") from exc
+    account = q.get("username","").strip()
+    password = q.get("password","")
+    api = keys["OPENSUBTITLES_API_KEY"]
+    if bool(account) != bool(password) or (account and not api):
+        raise ValueError("Enter both OpenSubtitles login fields and the application API key.")
+    if account:
+        gui.verify_and_save_account(backend, api, account, password)
+    elif api:
+        headers = {"Api-Key":api, "User-Agent":"EpisodeMatcher v"+em.VERSION}
+        if em.read_saved_login(backend):
+            em.opensubtitles_session(headers)
+        else:
+            raise ValueError("Enter an OpenSubtitles username and password for the first login.")
+    gui.save_api_keys(backend, keys)
+    return {"message":"Credentials verified and saved to Keychain"}
+
+
+def command(q):
+    import episode_matcher_gui as gui
+    op = q["op"]
+    if op in {"save","check"}:
+        try:
+            return access(q)
+        except (gui.LoginFailure, em.APIHTTPError) as exc:
+            raise ValueError(gui.settings_error(exc)) from None
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(gui.settings_error(exc)) from None
+    if op == "search":
+        title = q["query"].strip()
+        if re.fullmatch("tmdb:[0-9]+", title):
+            for path in (CACHE/title.replace(":", "-")).glob("season-*/season.json"):
+                meta=em.validate_metadata(em.json_read(path))
+                if meta.get("tmdb_id")==int(title[5:]):
+                    return {"shows":[dict(id=meta["tmdb_id"], name=meta["show"], poster_path=meta.get("poster"))]}
+        gui.load_api_keys(gui.native_keychain())
+        if re.fullmatch("tmdb:[0-9]+", title):
+            return {"shows":[em.tmdb("/tv/"+title[5:], language="en-US")]}
+        return {"shows":gui.lookup_shows(title)[0]}
+    if op == "scan":
+        return scan(q)
+    if op == "watch":
+        observed = {}
+        for p in files(q):
+            st=p.stat()
+            if st.st_size:
+                observed[str(p)]=f"{st.st_dev}-{st.st_ino}-{st.st_size}-{st.st_mtime_ns}"
+        return {"files":observed}
+    if op == "volume":
+        src = directory(q["folder"])
+        dest = directory(q["output"]) if q.get("output") else src
+        if src.stat().st_dev != dest.stat().st_dev:
+            raise ValueError("These folders are on different volumes. Rename in place.")
+        with tempfile.TemporaryDirectory(dir=src) as a, tempfile.TemporaryDirectory(dir=dest) as b:
+            test = Path(a)/"check"
+            test.write_text("Episode Matcher")
+            em.safe_move(test, Path(b)/"test", em.fingerprint(test))
+        return {"message":f"Write and hard-link checks passed • {shutil.disk_usage(dest).free//10**9} GB free"}
+    if op in {"models","download"}:
+        from faster_whisper.utils import download_model
+        if op == "download":
+            if q["model"] not in MODELS:
+                raise ValueError("Unknown speech model")
+            send(log="Downloading "+q["model"]+"…")
+            download_model(q["model"])
+        available = []
+        for name in MODELS:
+            try:
+                path = Path(download_model(name, local_files_only=True))
+                if all((path/f).is_file() for f in ("model.bin","config.json","tokenizer.json")):
+                    available.append(name)
+            except Exception:
+                continue
+        return {"models":sorted(available)}
+    if op == "history":
+        results = []
+        for path in CACHE.glob("tmdb-*/season-*/runs/scan-*/rename-plan.json"):
+            try:
+                plan = em.json_read(path)
+                meta = plan["metadata"]
+                journals = sorted(path.parent.glob("*/rename-journal.jsonl"), key=lambda j:j.stat().st_mtime, reverse=True)
+                results.append(dict(path=str(path), title=em.show_name(meta), season=meta["season"],
+                                    count=len(plan["rows"]), date=path.stat().st_mtime,
+                                    journals=[str(p) for p in journals]))
+            except (ValueError, KeyError, OSError):
+                continue
+        return {"history":sorted(results,key=lambda x:-x["date"])}
+    if op in {"open","preview","apply"}:
+        path = Path(q["plan"])
+        if not path.resolve().is_relative_to(CACHE.resolve()) or path.resolve()!=path or path.name!="rename-plan.json":
+            raise ValueError("Choose an original plan from scan history.")
+        plan = gui.ReviewSession.read(path).plan
+        if op == "open":
+            return {"path":str(path), "plan":plan}
+        undo = bool(q.get("undo"))
+        if undo:
+            journal = Path(q["undo"])
+            if (journal.resolve()!=journal or journal.name!="rename-journal.jsonl"
+                    or journal.parent.parent!=path.parent or not journal.parent.name.startswith("rename-")):
+                raise ValueError("Select a completed rename journal.")
+            actions = operations.reverse(journal)
+        else:
+            actions = operations.preview(plan, q)
+        if op == "preview":
+            return {"actions":actions,"digest":operations.digest(actions)}
+        return {"journal":operations.apply(actions,q["digest"],path.parent,undo)}
+    raise ValueError("Unknown operation")
+
+
+def run():
+    os.umask(0o077)
+    try:
+        with contextlib.redirect_stdout(Progress()):
+            result = command(json.load(sys.stdin))
+        send(result=result)
+        return 0
+    except Exception as exc:
+        message = str(exc) if isinstance(exc,(ValueError, OSError)) else type(exc).__name__
+        send(error=message[:900])
+        return 1
