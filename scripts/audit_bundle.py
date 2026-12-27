@@ -20,6 +20,8 @@ for f in root.rglob("*"):
     if "arm64" not in kind:
         raise RuntimeError(f"No ARM64 slice: {f.relative_to(root)}: {kind}")
     output=subprocess.run(["/usr/bin/otool","-L",str(f)],text=True,capture_output=True,check=True).stdout
+    if f == root/"Contents/MacOS/Episode Matcher" and "/AVKit.framework/" not in output:
+        raise RuntimeError("Missing AVKit dependency for native video playback")
     id_result=subprocess.run(["/usr/bin/otool","-D",str(f)],text=True,capture_output=True)
     ids={line.strip() for line in id_result.stdout.splitlines()[1:]
          if line.strip() and not line.endswith(":")}

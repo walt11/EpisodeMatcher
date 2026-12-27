@@ -1,4 +1,16 @@
+import AVFoundation
 import SwiftUI
+
+// Inspect only the player mounted by --native-test, without retaining it after close.
+struct PlaybackProbe: NSViewRepresentable {
+  let player: AVPlayer
+  final class Marker: NSView { weak var player: AVPlayer? }
+  func makeNSView(context: Context) -> Marker { Marker() }
+  func updateNSView(_ view: Marker, context: Context) {
+    view.player = player
+    view.identifier = NSUserInterfaceItemIdentifier("sidebar.Player")
+  }
+}
 
 // Locate the actual row inside the app's own window without screen or accessibility permissions.
 struct SidebarProbe: NSViewRepresentable {
@@ -40,6 +52,43 @@ extension EpisodeMatcher {
       window.sendEvent(down)
       try await Task.sleep(for: .milliseconds(300))
     }
+    func waitForPlayback(replacing old: AVPlayer? = nil) async throws -> AVPlayer {
+      for _ in 0..<100 {
+        if let marker = find("Player", in: root) as? PlaybackProbe.Marker,
+          let player = marker.player, player !== old
+        {
+          if player.currentItem?.status == .failed {
+            throw RunError("AVPlayer failed to decode the preview")
+          }
+          if player.currentItem?.status == .readyToPlay && player.currentTime().seconds > 0.1 {
+            return player
+          }
+        }
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      throw RunError("Preview did not advance")
+    }
+    try await click("Play", edge: false)
+    let first = try await waitForPlayback()
+    try await click("MatchTime", edge: false)
+    _ = try await waitForPlayback(replacing: first)
+    try await click("ToggleClip", edge: false)
+    guard find("Player", in: root) == nil else { throw RunError("Preview did not close") }
+    try await click("ToggleClip", edge: false)
+    _ = try await waitForPlayback()
+    s.focus = 1
+    try await Task.sleep(for: .milliseconds(400))
+    guard find("Player", in: root) == nil else { throw RunError("Previous player still mounted") }
+    try await click("Play", edge: false)
+    for _ in 0..<60 {
+      if find("PreviewError", in: root) != nil { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    guard find("PreviewError", in: root) != nil else {
+      throw RunError("Missing file did not show an error")
+    }
+    s.focus = 2
+    print("Preview playback, match seek, close, reopen, row change and missing file passed")
     let original = window.frame
     defer { window.setFrame(original, display: true) }
     for width in [970, 1230] {

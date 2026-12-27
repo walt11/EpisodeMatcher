@@ -15,7 +15,9 @@ frameworks="$1/Contents/Frameworks"
 ditto "$vendor/Sparkle.framework" "$frameworks/Sparkle.framework"
 xcrun clang -fobjc-arc -fmodules -arch arm64 -mmacosx-version-min=26.0 -c \
   -F"$vendor" native/Updates.m -o "$vendor/Updates.o"
+# SwiftUI VideoPlayer needs AVPlayerView at runtime. Retain AVKit even if
+# the compiler emits direct references only to the SwiftUI overlay.
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macosx26.0 -parse-as-library \
-  -import-objc-header native/Updates.h -F"$vendor" -framework Sparkle \
+  -import-objc-header native/Updates.h -F"$vendor" -framework Sparkle -Xlinker -needed_framework -Xlinker AVKit \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   native/*.swift "$vendor/Updates.o" -o "$1/Contents/MacOS/Episode Matcher"

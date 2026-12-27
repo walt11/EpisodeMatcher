@@ -1,4 +1,4 @@
-Episode Matcher 3.6.0 • build 30600 • Apple Silicon • macOS 26+
+Episode Matcher 3.6.1 • build 30601 • Apple Silicon • macOS 26+
 
 Verification on the M1 build Mac
 * 109 source tests passed, including incomplete journals, corrupt copies,
@@ -11,12 +11,19 @@ Verification on the M1 build Mac
   exclusion of free-form log data from diagnostics passed.
 * Synthetic MKV scan, timed evidence, duplicates, numbering, subtitles,
   undo and simulated loss of the final journal entry passed.
-* The new worker read a plan and reversed a rename made with the
+* Disposable Keychain check and Sparkle probe passed. Whisper small
+  on Metal found 82 matching phrases in generated speech.
+* The bundle audit caught the missing AVKit dependency in 3.6.0.
+  The 3.6.1 test opened an MKV preview through the Play button, verified
+  the playback clock advanced, sought to the match, closed and reopened
+  the player, switched rows and checked missing-file error handling.
+
+Additional checks from 3.6.0
+* The 3.6.0 worker read a plan and reversed a rename made with the
   previous 3.1.1 worker. No real media was changed.
 * The cross-volume test transferred and restored a sample video and
   subtitle between a local folder and a temporary HFS+ RAM disk.
-* TVmaze search, disposable Keychain check and Sparkle probe passed.
-  Whisper small on Metal found 82 matching phrases in generated speech.
+* TVmaze search passed.
 
 Remaining integration coverage
 * Plex and Jellyfin used simulated HTTP responses. Real servers, NAS

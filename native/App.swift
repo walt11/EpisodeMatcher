@@ -126,19 +126,31 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
             "The crew follows a faint radio signal to a fishing village on the north coast.",
         ]
       }
+      let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(
+        UUID().uuidString + ".mkv")
+      defer { try? FileManager.default.removeItem(at: fixture) }
+      let generator = Process()
+      generator.executableURL = mediaTools.appendingPathComponent("ffmpeg")
+      generator.arguments = [
+        "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=size=320x180:rate=5:duration=12",
+        "-f", "lavfi", "-i", "anullsrc=duration=12", "-c:v", "ffv1", "-c:a", "aac", fixture.path,
+      ]
+      try generator.run()
+      generator.waitUntilExit()
+      guard generator.terminationStatus == 0 else { throw RunError("Video fixture failed") }
       let rows: [JSON] = (1...3).map { i in
         let candidate: JSON = [
           "episode": i, "title": episodes[i - 1].text("title"), "score": i == 2 ? 0.49 : 0.94,
           "method": "subtitle", "unique_hits": 114,
         ]
         return [
-          "id": i, "source": "/Example/Disc 1/title_0" + String(i) + ".mkv",
-          "duration_seconds": 1320, "status": i == 2 ? "review" : "high", "candidates": [candidate],
+          "id": i, "source": i == 2 ? fixture.path : "/Example/Disc 1/title_0" + String(i) + ".mkv",
+          "duration_seconds": 12, "status": i == 2 ? "review" : "high", "candidates": [candidate],
           "reason": i == 2
             ? "Two episodes have similar dialogue. Check the preview."
             : "Distinctive dialogue match and clear lead",
           "evidence": [
-            "seconds": 124, "query": "we set out before sunrise",
+            "seconds": 2, "query": "we set out before sunrise",
             "reference": "we set out before sunrise",
           ],
         ]

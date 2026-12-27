@@ -44,9 +44,11 @@ gh release edit "v$version" --draft=false --latest
 
 Never edit the signed XML or replace an existing published binary. Issue a new build with a higher version. Forks should use their own identifiers, update signing key, feed URL and signing team. The public key and feed settings are in scripts/configure_bundle.py.
 
-## Regression checks for 3.6
+## Regression checks for 3.6 and later
 
 The native smoke test sends mouse events to the app’s own window. Run it from a logged-in macOS session. It exercises sidebar navigation, Settings, the season grid, duplicate detection, review draft restoration and invalidation, offline queue behavior and diagnostic privacy. It does not click every control.
+
+Starting in 3.6.1 the native test generates a short MKV with silent audio using the bundled FFmpeg. It clicks Play in Review Matches, waits for AVPlayer time to advance, seeks to the match, closes and reopens the preview, changes rows and checks the missing-file error. A successful FFmpeg conversion alone cannot verify playback. Keep the explicit AVKit linker flag in scripts/sparkle.sh. The bundle audit checks for the native framework required when SwiftUI creates the player.
 
 To check an upgrade, pass a previously published worker as the second argument to the packaged smoke test. The test creates synthetic MKVs and a separate home folder, uses the prior version to scan and rename, then checks history, undo and partial-journal recovery with the new version.
 

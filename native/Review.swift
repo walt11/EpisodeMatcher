@@ -366,12 +366,13 @@ struct Inspector: View {
                 ).shadow(radius: 5)
               }
             }.buttonStyle(.plain).frame(maxWidth: .infinity).accessibilityLabel(
-              "Play video preview")
+              "Play video preview"
+            ).background { if s.testing { SidebarProbe(name: "Play") } }
           }
           HStack {
             Button(playing ? "Close Preview" : "Play at " + timestamp(evidence.num("seconds"))) {
               playing.toggle()
-            }
+            }.background { if s.testing { SidebarProbe(name: "ToggleClip") } }
             Spacer()
             Button("Open Original", systemImage: "arrow.up.forward.app") {
               NSWorkspace.shared.open(URL(fileURLWithPath: row.text("source")))
@@ -483,6 +484,7 @@ struct Inspector: View {
 }
 struct Clip: View {
   let path: String, start: Double, duration: Double
+  var matchPosition: Double { min(max(0, start), max(0, duration - 1)) }
   @State var position = 0.0
   @State var player: AVPlayer?
   @State var process: Process?
@@ -492,9 +494,15 @@ struct Clip: View {
     VStack {
       Group {
         if let player {
-          VideoPlayer(player: player)
+          VideoPlayer(player: player).background {
+            if CommandLine.arguments.contains("--native-test") { PlaybackProbe(player: player) }
+          }
         } else if !problem.isEmpty {
-          Text(problem)
+          Text(problem).background {
+            if CommandLine.arguments.contains("--native-test") {
+              SidebarProbe(name: "PreviewError")
+            }
+          }
         } else {
           ProgressView("Preparing a 45-second preview…")
         }
@@ -505,12 +513,14 @@ struct Clip: View {
           value: $position, in: 0...max(1, duration - 1),
           onEditingChanged: { editing in if !editing { play() } })
         Button("Match") {
-          position = start
+          position = matchPosition
           play()
+        }.background {
+          if CommandLine.arguments.contains("--native-test") { SidebarProbe(name: "MatchTime") }
         }
       }
     }.onAppear {
-      position = min(start, max(0, duration - 1))
+      position = matchPosition
       play()
     }.onDisappear { cleanup() }
   }
