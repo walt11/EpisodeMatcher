@@ -121,7 +121,11 @@ extension EpisodeMatcher {
       for page in Page.allCases {
         try await click(page.rawValue, edge: width == 1230)
         if page == .scan {
-          try await Task.sleep(for: .milliseconds(500))
+          // Wait for the debounced guide load and SwiftUI layout on slower launches.
+          for _ in 0..<50 {
+            if find("Compare-S06E02", in: root) != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+          }
           guard find("Compare-S06E02", in: root) != nil else {
             throw RunError("Season details did not load")
           }
@@ -211,6 +215,32 @@ extension EpisodeMatcher {
     guard migrated.id == old.id, migrated.attempts == nil else {
       throw RunError("Queue upgrade failed")
     }
+    let mixed: [JSON] = [10, 2, 1, 2].enumerated().map { index, episode in
+      ["id": index + 1, "candidates": [["episode": episode]]]
+    }
+    restored.plan = ["rows": mixed + [["id": 5]]]
+    restored.assigned = [:]
+    restored.skipped = []
+    guard restored.reviewOrder.map({ $0.int("id") }) == [3, 2, 4, 1, 5] else {
+      throw RunError("Numeric or duplicate episode order failed")
+    }
+    restored.nextUndecided(after: 3)
+    guard restored.focus == 2 else { throw RunError("Next review ignored episode order") }
+    restored.nextUndecided(after: 5)
+    guard restored.focus == 3 else { throw RunError("Review wrap failed") }
+    restored.assigned = ["1": 0]
+    guard restored.reviewOrder.first?.int("id") == 1, restored.rows.first?.int("id") == 1 else {
+      throw RunError("Manual episode override failed")
+    }
+    let actions: [JSON] = [["row": 1], ["row": 2], ["row": 2, "sidecar": true]]
+    let selected = ["1": 10, "2": 2]
+    let preview = previewOrder(actions, assignments: selected, dvd: "+10")
+    guard preview.map({ $0.int("row") }) == [2,2,1], preview[1]["sidecar"] as? Bool == true,
+      previewOrder(actions, assignments: selected, dvd: "10,2").first?.int("row") == 1,
+      MediaFile(id: "Z.s06e2.mkv", bytes: 1).episodeOrder < MediaFile(id: "A.S06E10.mkv", bytes: 1).episodeOrder,
+      MediaFile(id: "title_01.mkv", bytes: 1).episodeOrder == Int.max
+    else { throw RunError("Episode preview or file order failed") }
+    print("Numeric episode order, navigation, assignments, sidecars and disc order passed")
     print("Persistent review, invalidation, legacy queue and diagnostics passed")
   }
 

@@ -22,6 +22,8 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 6. In **Review Matches**, select **To Review** to focus on uncertain files. Compare the suggested episode, competing matches and dialogue. Click **Play at** to preview the matching section. Drag the time slider to generate a new 45-second preview, or choose **Open Original** for full playback.
 7. Choose an episode and click **Verify & Include** only after checking it, or choose **Skip File**. Unresolved videos stay excluded. Resolve any duplicate assignments. Use **Naming** for Plex or Jellyfin filenames and optional sidecars. **Preview Renames** shows the exact paths before confirmation.
 
+Review Matches sorts by assigned episode number, falling back to the top suggestion. Files without an episode appear last. **Next File to Review** follows this order. The Videos list recognizes season and episode codes in filenames. **Closest matches** stays ranked by confidence.
+
 ### Distinguish split and combined episodes
 
 In **Set Up Scan**, choose a series and season to open **Episode Guide**. You can do this without adding videos. Filter by episode code, air date, title or words from a synopsis. The guide shows the provider’s numbering, air dates, runtimes, summaries and available TMDB stills. Related titles such as \`London (1)\` and \`London (2)\` are marked together. Switch back to **Videos** to check your file selection.

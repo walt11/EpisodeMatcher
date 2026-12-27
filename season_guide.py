@@ -143,6 +143,8 @@ def listings(meta, number):
     for entry in entries.values():
         buckets.setdefault(entry["part"], []).append(entry)
     rows = [entry for group in zip_longest(*buckets.values()) for entry in group if entry]
+    # Keep part labels interleaved within each episode and unknown numbers last.
+    rows.sort(key=lambda row: int(row["episode"]) if row["episode"].isdecimal() else float("inf"))
     return dict(entries=rows,partial=partial)
 
 
@@ -228,4 +230,5 @@ def compare(left,right):
                 notes.append("Possible combined cut")
         rows.append(dict(left=ep,right=other,issue=" · ".join(notes)))
     rows.extend(dict(right=x,issue="Other provider only") for x in remaining.values())
+    rows.sort(key=lambda row: (row.get("left") or row["right"])["episode"])
     return {"rows":rows}

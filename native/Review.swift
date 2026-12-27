@@ -24,7 +24,7 @@ struct ReviewView: View {
     }
   }
   var visible: [Int] {
-    s.rows.compactMap { row in
+    s.reviewOrder.compactMap { row in
       let id = row.int("id")
       let chosen = s.assigned[String(id)] != nil
       let passed = s.skipped.contains(id)
@@ -102,6 +102,7 @@ struct ReviewView: View {
           }
         }.padding(.horizontal, 18).padding(.vertical, 11)
         Divider()
+        let ids = visible
         GeometryReader { bounds in
           HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -140,7 +141,6 @@ struct ReviewView: View {
                 }
               }.padding(.horizontal, 12).padding(.bottom, 10).padding(.top, s.historical ? 10 : 0)
               Divider()
-              let ids = visible
               ScrollViewReader { proxy in
                 List(selection: $selected) {
                   ForEach(ids, id: \.self) { id in
@@ -217,7 +217,7 @@ struct ReviewView: View {
                     (initialFraction ?? fraction) + value.translation.width / bounds.size.width))
               }.onEnded { _ in initialFraction = nil }
             ).accessibilityLabel("Resize review panes")
-            if visible.isEmpty {
+            if ids.isEmpty {
               Color(nsColor: .windowBackgroundColor).frame(minWidth: 344)
             } else {
               if grid && !s.historical {
@@ -283,7 +283,7 @@ struct MatchLine: View {
           : number == nil
             ? (row.text("confidence").isEmpty ? "Needs review" : row.text("confidence"))
             : s.verified[String(id)] != nil ? "Verified" : "High confidence"
-    let match = number ?? top?.int("episode")
+    let match = s.displayedEpisode(row)
     HStack(spacing: 10) {
       if !s.historical {
         if high || number != nil {

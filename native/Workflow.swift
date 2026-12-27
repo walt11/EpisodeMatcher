@@ -14,6 +14,17 @@ struct MediaFile: Identifiable, Sendable {
   var name: String { fileName(id) }
   var size: String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 
+  private static let episodeCode = try! NSRegularExpression(
+    pattern: #"(?i)S([0-9]{1,3})[ ._-]*E([0-9]{1,4})(?![0-9])"#)
+  var episodeOrder: Int {
+    let text = name as NSString
+    guard let match = Self.episodeCode.firstMatch(
+      in: text as String, range: NSRange(location: 0, length: text.length)),
+      let season = Int(text.substring(with: match.range(at: 1))),
+      let episode = Int(text.substring(with: match.range(at: 2))) else { return .max }
+    return season * 10000 + episode
+  }
+
   static func list(_ folder: String, recursive: Bool, files: [String]) throws -> [MediaFile] {
     let base = URL(fileURLWithPath: folder)
     let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
@@ -42,7 +53,10 @@ struct MediaFile: Identifiable, Sendable {
     if !filter.isEmpty && filter.count != items.count {
       throw RunError("Some selected videos are unavailable. Choose the files again.")
     }
-    return items.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    return items.map { ($0.episodeOrder, $0) }.sorted {
+      if $0.0 != $1.0 { return $0.0 < $1.0 }
+      return $0.1.id.localizedStandardCompare($1.1.id) == .orderedAscending
+    }.map { $0.1 }
   }
 }
 
@@ -223,12 +237,24 @@ extension Store {
   var conflicts: Set<Int> {
     Set(Dictionary(grouping: assigned.values, by: { $0 }).filter { $0.value.count > 1 }.keys)
   }
+  func displayedEpisode(_ row: JSON) -> Int? {
+    assigned[String(row.int("id"))] ?? (row.list("candidates").first?["episode"] as? Int)
+  }
+  var reviewOrder: [JSON] {
+    rows.sorted { (displayedEpisode($0) ?? .max) < (displayedEpisode($1) ?? .max) }
+  }
   var unresolved: [JSON] {
     rows.filter { assigned[String($0.int("id"))] == nil && !skipped.contains($0.int("id")) }
   }
   func nextUndecided(after id: Int) {
-    let todo = unresolved.filter { $0.int("id") != id }
-    if let next = todo.first(where: { $0.int("id") > id }) ?? todo.first { focus = next.int("id") }
+    let ids = reviewOrder.map { $0.int("id") }
+    let start = (ids.firstIndex(of: id) ?? -1) + 1
+    for candidate in ids[start...] + ids[..<start] where candidate != id {
+      if assigned[String(candidate)] == nil && !skipped.contains(candidate) {
+        focus = candidate
+        return
+      }
+    }
   }
   func omit(_ id: Int) {
     assigned[String(id)] = nil

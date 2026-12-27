@@ -162,7 +162,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   var active: Bool { !busy.isEmpty }
   var meta: JSON { plan.obj("metadata") }
   var rows: [JSON] { plan.list("rows") }
-  var episodes: [JSON] { meta.list("episodes") }
+  var episodes: [JSON] { meta.list("episodes").sorted { $0.int("episode") < $1.int("episode") } }
   var focused: JSON { rows.first { $0.int("id") == focus } ?? [:] }
   var missing: [Int] { episodes.map { $0.int("episode") }.filter { !assigned.values.contains($0) } }
   var scoreCount: Int { rows.filter { $0.text("status") == "high" }.count }
@@ -451,7 +451,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
       }
     }
     focus =
-      rows.first(where: { $0.text("status") != "high" })?.int("id") ?? rows.first?.int("id") ?? 0
+      reviewOrder.first(where: { $0.text("status") != "high" })?.int("id") ?? reviewOrder.first?.int("id") ?? 0
     pattern = UserDefaults.standard.string(forKey: "pattern") ?? defaultPattern
     if !history, let draft = drafts[planPath] { draft.restore(self) }
     page = .review

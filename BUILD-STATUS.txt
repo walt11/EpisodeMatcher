@@ -1,8 +1,12 @@
-Episode Matcher 3.8.0 • build 30800 • Apple Silicon • macOS 26+
+Episode Matcher 3.8.1 • build 30801 • Apple Silicon • macOS 26+
 
 Verification on the M1 build Mac
-* 126 source tests passed, including incomplete journals, corrupt copies,
+* 128 source tests passed, including incomplete journals, corrupt copies,
   unavailable storage, network failures and 500 synthetic title claims.
+* Numeric episode sorting passed for review navigation, duplicate
+  numbers, unknown numbers, manual overrides, subtitle listings,
+  guide comparisons, filename codes, sidecars and DVD order.
+* The 3.8.1 worker read a 3.8.0 scan and reversed its test rename.
 * 128 ARM64-compatible native binaries passed dependency checks.
 * App and disk image passed Developer ID signature checks. A copy from
   the mounted image passed the native interface and worker tests.

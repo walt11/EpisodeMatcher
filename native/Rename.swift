@@ -98,12 +98,25 @@ struct NamingOptions: View {
       }
   }
 }
+// Only sort the displayed copy. Preserve the worker's transaction and journal order.
+func previewOrder(_ actions: [JSON], assignments: [String:Int], dvd: String) -> [JSON] {
+  let disc = dvd.contains(",") ? dvd.split(separator: ",").compactMap {
+    Int($0.trimmingCharacters(in: .whitespaces))
+  } : []
+  func position(_ action: JSON) -> Int {
+    guard let episode = assignments[String(action.int("row"))] else { return .max }
+    return disc.firstIndex(of: episode) ?? episode
+  }
+  return actions.sorted { position($0) < position($1) }
+}
+
 struct Confirmation: View {
   @State var acknowledged = false
   @EnvironmentObject var s: Store
   var body: some View {
     let undo = !s.pending.text("undo").isEmpty
-    let actions = s.preview.list("actions")
+    let rawActions = s.preview.list("actions")
+    let actions = undo ? rawActions : previewOrder(rawActions, assignments: s.assigned, dvd: s.dvd)
     let changes = actions.filter { $0.text("source") != $0.text("destination") }.count
     VStack(alignment: .leading, spacing: 14) {
       PanelHeader(

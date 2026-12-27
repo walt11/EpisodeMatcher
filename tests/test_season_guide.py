@@ -210,3 +210,18 @@ class SeasonGuideTests(TestCase):
             self.assertEqual("combined" in row,minutes==43)
         (self.root/"S06E01.srt").write_text("00:00:01,000 --> 00:42:56,500\nHello")
         self.assertTrue(guide.describe(self.meta,self.root)["episodes"][0]["subtitles"][0]["longCut"])
+
+    def test_listing_order_is_numeric_with_unknown_last(self):
+        records=[]
+        for i,n in enumerate((10,None,2,1,2),1):
+            details=dict(parent_tmdb_id=123,season_number=6,episode_number=n,title="London")
+            records.append(dict(attributes=dict(language="en",feature_details=details,files=[dict(file_id=i)])))
+        with patch.dict("os.environ",OPENSUBTITLES_API_KEY="test"),patch.object(em,"request",return_value=dict(data=records)):
+            entries=guide.listings(guide.describe(self.meta,self.root),1)["entries"]
+        self.assertEqual([e["id"] for e in entries],[4,3,5,1,2])
+
+    def test_provider_only_entries_appear_in_episode_order(self):
+        def season(numbers):
+            return dict(episodes=[dict(episode=n,title=f"Episode {n}") for n in numbers])
+        rows=guide.compare(season([10,1]),season([10,2,1]))["rows"]
+        self.assertEqual([(row.get("left") or row["right"])["episode"] for row in rows],[1,2,10])
