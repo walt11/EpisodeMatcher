@@ -393,6 +393,15 @@ struct Inspector: View {
             ).font(.callout).foregroundStyle(.secondary)
           }
           if !ep.text("overview").isEmpty { Text(ep.text("overview")).foregroundStyle(.secondary) }
+          if !row.text("combined").isEmpty {
+            GroupBox {
+              VStack(alignment: .leading, spacing: 5) {
+                Label("Possible combined episode", systemImage: "film.stack").bold().foregroundStyle(.orange)
+                Text(row.text("combined"))
+                Text("Check both halves before assigning a single episode. Skip this file if it contains both parts.").font(.callout)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+          }
           Label(row.text("reason"), systemImage: "info.circle").fixedSize(
             horizontal: false, vertical: true)
           ForEach(row["signals"] as? [String] ?? [], id: \.self) {

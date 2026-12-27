@@ -85,3 +85,16 @@ with tempfile.TemporaryDirectory() as temp:
     duplicate=repeated["plan"]["rows"][2]
     assert "Duplicate" in duplicate["reason"] and duplicate["status"]!="high"
     print("Native worker passed offline scan, evidence, volume, watch, history, naming, sidecar and undo checks.")
+    maze=cache.parents[1]/"tmdb-maze-9876"/"season-02"
+    maze.mkdir(parents=True)
+    linked=dict(meta,maze_id=9876,imdb_id="tt1234567")
+    del linked["tmdb_id"]
+    (maze/"season.json").write_text(json.dumps(linked))
+    assert run("season",showID=9876,season=2,maze=True)["metadata"]["imdb_id"]=="tt1234567"
+    # Previous queued jobs can contain an obsolete legacy import setting.
+    local=dict(args,variants=0,model="small",audio="off",device="auto",showID=9876,season=2,maze=True,importOld=True)
+    for source in (str(refs),""):
+        scanned=run("scan",**local,refs=source)["plan"]
+        assert scanned["reference_count"]==2 and scanned["metadata"]["maze_id"]==9876
+        assert [r["candidates"][0]["episode"] for r in scanned["rows"][:2]]==[2,1]
+    print("TVmaze local scan, provider isolation and rescan without a subtitle folder passed.")

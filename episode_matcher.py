@@ -244,7 +244,7 @@ def read_subtitle(path):
     fail(f"Cannot decode subtitle: {path}")
 
 
-def reference_index(folder, meta):
+def reference_index(folder, meta, choices=None):
     valid = {e["episode"] for e in meta["episodes"]}
     refs = collections.defaultdict(list)
     for p in sorted(Path(folder).rglob("*")):
@@ -255,6 +255,11 @@ def reference_index(folder, meta):
             continue
         s, n = map(int, matches[0])
         if s != meta["season"] or n not in valid:
+            continue
+        chosen = (choices or {}).get(n)
+        if chosen and p.name != f"{episode_code(meta,n)}.selected.{chosen}.srt":
+            continue
+        if not chosen and ".selected." in p.name:
             continue
         g = grams(subtitle_tokens(read_subtitle(p)))
         if len(g) >= 80:
@@ -524,7 +529,7 @@ def cmd_scan(a):
     meta = validate_metadata(json_read(a.metadata))
     folder = Path(a.input).resolve(strict=True)
     root = Path(a.output).resolve() if a.output else None
-    refs, df = reference_index(a.refs, meta)
+    refs, df = reference_index(a.refs, meta, getattr(a,"choices",None))
     complete = len(refs) == len(meta["episodes"])
     print(f"References: {len(refs)}/{len(meta['episodes'])} episodes; missing references disable high status.")
     if not refs:
@@ -911,35 +916,48 @@ def cmd_fetch(a):
     meta = validate_metadata(json_read(a.metadata))
     refs = Path(a.refs)
     refs.mkdir(parents=True, exist_ok=True)
-    existing_refs, _ = reference_index(refs, meta)
-    if all(len(existing_refs.get(ep["episode"], [])) >= a.variants for ep in meta["episodes"]):
+    import season_guide as guide
+    choices = getattr(a,"choices",{})
+    existing_refs, _ = reference_index(refs, meta, choices)
+    def needed(n):
+        return (1 if n in choices else a.variants) - len(existing_refs.get(n, []))
+    if all(needed(ep["episode"])<=0 for ep in meta["episodes"]):
         print("All reference subtitles already cached; no download or login needed.")
         return
     key = os.environ.get("OPENSUBTITLES_API_KEY")
     if not key:
         fail("Set OPENSUBTITLES_API_KEY (official OpenSubtitles application key).")
     headers = {"Api-Key": key, "User-Agent": "EpisodeMatcher v" + VERSION, "Accept": "application/json"}
+    identity = guide.parent(meta)
     base, token = opensubtitles_session(headers)
     headers["Authorization"] = "Bearer " + token
-    for ep in meta["episodes"]:
+    described = guide.describe(meta,refs) if choices else None
+    for ep in sorted(meta["episodes"],key=lambda e:e["episode"] not in choices):
         code = episode_code(meta, ep["episode"])
-        needed = max(0, a.variants - len(existing_refs.get(ep["episode"], [])))
-        if not needed:
+        count = needed(ep["episode"])
+        if count<=0:
             continue
-        params = {"parent_tmdb_id": meta["tmdb_id"], "season_number": meta["season"],
+        chosen = choices.get(ep["episode"])
+        params = {**identity, "season_number": meta["season"],
                   "episode_number": ep["episode"], "languages": a.language,
                   "foreign_parts_only": "exclude", "type": "episode",
                   "order_by": "download_count", "order_direction": "desc"}
         print(f"{code}: searching OpenSubtitles...", flush=True)
-        results = request(base + "/subtitles?" + opensubtitles_query(params), headers)
-        print(f"{code}: {len(results.get('data', []))} candidate reference(s).", flush=True)
+        if chosen:
+            valid = guide.listings(described,ep["episode"])["entries"]
+            if not any(item["id"]==chosen for item in valid):
+                fail(f"{code}: selected listing unavailable. Select another file in Episode Guide.")
+            results = []
+        else:
+            results = request(base + "/subtitles?" + opensubtitles_query(params), headers).get("data", [])
         saved = 0
-        for result in results.get("data", []):
+        ids = [chosen] if chosen else []
+        for result in results:
             attr = result.get("attributes", {})
             detail = attr.get("feature_details", {})
             if (str(detail.get("season_number")) != str(meta["season"])
                     or str(detail.get("episode_number")) != str(ep["episode"])
-                    or str(detail.get("parent_tmdb_id")) != str(meta["tmdb_id"])
+                    or not guide.same_series(detail,identity)
                     or attr.get("foreign_parts_only") or attr.get("language") != a.language):
                 continue
             files = attr.get("files", [])
@@ -948,7 +966,21 @@ def cmd_fetch(a):
             fid = files[0].get("file_id")
             if not isinstance(fid, int):
                 continue
-            path = refs / f"{code}.{fid}.srt"
+            title = detail.get("title") or detail.get("movie_name") or ""
+            base_title,part = guide.split_title(ep["title"])
+            label = guide.label(title, files[0].get("file_name") or "", attr.get("release") or "")
+            if label in {"Possible combined release","Conflicting part labels"}:
+                continue
+            if part and label!=f"Part {part}":
+                continue
+            if meta.get("maze_id") and title:
+                listed = normalized_title(guide.split_title(title)[0])
+                expected = normalized_title(base_title)
+                if listed not in {expected, normalized_title(meta["show"])+" "+expected}:
+                    continue
+            ids.append(fid)
+        for fid in ids:
+            path = refs / (f"{code}.selected.{fid}.srt" if chosen else f"{code}.{fid}.srt")
             if path.exists():
                 continue
             download = request(base + "/download", headers, {"file_id": fid, "sub_format": "srt"})
@@ -968,9 +1000,9 @@ def cmd_fetch(a):
             if str(remaining) == "0":
                 print("Download quota exhausted. Existing references are retained; retry after the quota resets.", flush=True)
                 return
-            if saved >= needed:
+            if saved >= count:
                 break
-        if saved < needed:
+        if saved < count:
             print(f"{code}: only {saved} new usable reference(s); add authorized local subtitles if missing.")
 
 

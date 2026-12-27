@@ -86,7 +86,7 @@ class Checkpoint:
     def __init__(self, cache, q, metadata, refs):
         self.folder = cache/"pending"/operations.digest(q)
         self.folder.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256(b"desktop-3.6"+metadata.read_bytes())
+        digest = hashlib.sha256(b"desktop-3.8"+metadata.read_bytes())
         for path in sorted(refs.rglob("*")):
             if path.is_file() and not path.is_symlink() and path.stat().st_size <= em.MAX_DOWNLOAD:
                 digest.update(str(path.relative_to(refs)).encode())
@@ -129,7 +129,7 @@ def maze_season(show, season):
     if series["id"] != show:
         raise ValueError("TVmaze series mismatch")
     return em.validate_metadata(dict(show=series["name"], year=(series.get("premiered") or "")[:4],
-        maze_id=show, season=season, attribution="TVmaze CC BY-SA", episodes=[
+        maze_id=show, imdb_id=(series.get("externals") or {}).get("imdb"), season=season, attribution="TVmaze CC BY-SA", episodes=[
             dict(episode=e["number"],title=e["name"],runtime=e.get("runtime"),air_date=e.get("airdate"),
                  overview=re.sub("<[^>]+>", "", e.get("summary") or ""))
             for e in em.request(base+"/episodes") if e["season"]==season and type(e["number"]) is int]))
@@ -150,13 +150,16 @@ def guide(q, gui):
     meta = em.validate_metadata(em.json_read(path)) if path.exists() else None
     if meta and (meta.get(provider),meta["season"])!=(show,season):
         raise ValueError("Cached show or season mismatch.")
-    if q["op"]=="listings":
-        if maze or not meta:
-            raise ValueError("Load the TMDB guide first.")
+    if q["op"] in {"listings","providers"}:
+        if not meta:
+            raise ValueError("Load the season guide first.")
         gui.load_api_keys(gui.native_keychain())
+        if q["op"]=="providers":
+            return season_guide.compare(meta,season_guide.other_season(meta,maze_season))
         return season_guide.listings(season_guide.describe(meta,folder/"refs-en"),q["episode"])
     warning=""
-    old = meta and any("air_date" not in e for e in meta["episodes"])
+    old = meta and ((maze and "imdb_id" not in meta) or
+                    any("air_date" not in e for e in meta["episodes"]))
     if not meta or q.get("refresh") or old:
         try:
             if not maze:
@@ -178,6 +181,8 @@ def guide(q, gui):
             if not meta:
                 raise ValueError("Could not load this season. Check the season number, network and provider settings.") from exc
             warning="Showing saved details. The provider was unavailable or its episode order changed."
+    if maze and not season_guide.imdb_id(meta.get("imdb_id")) and not warning:
+        warning="No linked IMDb ID. Use local subtitles or choose TMDB for online matching."
     return dict(metadata=season_guide.describe(meta,folder/"refs-en"),warning=warning)
 
 
@@ -191,19 +196,20 @@ def scan(q):
         raise ValueError("No MKV files found.")
     output = directory(q["output"]) if q.get("output") else None
     maze = bool(q.get("maze"))
-    if maze and (q.get("variants") or q.get("importOld")):
-        raise ValueError("TVmaze requires local subtitles. Disable online downloads and legacy import.")
+    legacy = not maze and q.get("importOld")
     cache = season_folder(show, season, maze)
     refs = cache/"refs-en"
     refs.mkdir(parents=True, exist_ok=True)
     metadata = cache/"season.json"
     old = Path.home()/"Desktop/episode-matcher/work/automatic"/cache.parent.name/cache.name
-    if q.get("importOld") and not metadata.exists() and (old/"season.json").is_file():
+    if legacy and not metadata.exists() and (old/"season.json").is_file():
         previous = em.validate_metadata(em.json_read(old/"season.json"))
         if (previous.get("tmdb_id"), previous["season"]) == (show, season):
             em.json_write(metadata, previous)
     if maze and not metadata.exists():
         em.json_write(metadata,maze_season(show,season))
+    if maze and q.get("variants") and "imdb_id" not in em.json_read(metadata):
+        guide(dict(q,op="season"),None)
     if q.get("variants") or not metadata.exists():
         import episode_matcher_gui as gui
         gui.load_api_keys(gui.native_keychain())
@@ -213,7 +219,7 @@ def scan(q):
     meta = em.validate_metadata(em.json_read(metadata))
     if (meta.get("maze_id" if maze else "tmdb_id"), meta["season"]) != (show, season):
         raise ValueError("Cached show or season mismatch.")
-    if q.get("importOld"):
+    if legacy:
         local_refs(old/"refs-en", refs, meta)
     if q.get("refs"):
         count = local_refs(directory(q["refs"]), refs, meta)
@@ -221,20 +227,30 @@ def scan(q):
     variants = int(q["variants"])
     if variants not in range(4):
         raise ValueError("Choose up to three reference versions.")
+    choices = {int(n):fid for n,fid in (q.get("choices") or {}).items()}
+    valid={e["episode"] for e in meta["episodes"]}
+    if (not choices.keys()<=valid or len(set(choices.values()))!=len(choices)
+            or any(type(fid)!=int or fid<=0 for fid in choices.values())):
+        raise ValueError("Check the selected subtitle files in Episode Guide.")
     problem = ""
     if variants:
         try:
-            em.cmd_fetch(Args(metadata=metadata, refs=refs, language="en", variants=variants))
+            em.cmd_fetch(Args(metadata=metadata, refs=refs, language="en", variants=variants,choices=choices))
         except Exception as exc:
             problem = str(exc) if isinstance(exc, ValueError) else "Check OpenSubtitles credentials and connectivity."
             send(log="Using available references. "+problem)
-    if not em.reference_index(refs, meta)[0]:
+    available=em.reference_index(refs, meta,choices)[0]
+    missing=choices.keys()-available.keys()
+    if missing:
+        codes=", ".join(em.episode_code(meta,n) for n in sorted(missing))
+        raise ValueError(f"Selected subtitle unavailable for {codes}. Check Episode Guide. "+problem)
+    if not available:
         raise ValueError("No usable references. Add local SxxExx subtitles or check Settings. "+problem)
     runs = cache/"runs"
     runs.mkdir(exist_ok=True)
     plan = Path(tempfile.mkdtemp(dir=runs, prefix="scan-"))/"rename-plan.json"
     checkpoint=Checkpoint(cache,q,metadata,refs)
-    em.cmd_scan(Args(checkpoint=checkpoint, input=q["folder"], metadata=metadata, refs=refs, output=output, plan=plan,
+    em.cmd_scan(Args(checkpoint=checkpoint, choices=choices, input=q["folder"], metadata=metadata, refs=refs, output=output, plan=plan,
                      recursive=q["recursive"], selected=q.get("files"), language="en", audio=q["audio"],
                      model=q["model"], device=q["device"], desktop=True, sample_seconds=120))
     shutil.rmtree(checkpoint.folder,ignore_errors=True)
@@ -253,13 +269,14 @@ def access(q):
         keys["TMDB_API_KEY"] = ""
     elif q.get("TMDB_API_KEY"):
         keys["TMDB_TOKEN"] = ""
-    if not (keys["TMDB_TOKEN"] or keys["TMDB_API_KEY"]):
-        raise ValueError("Enter a TMDB read token or API key.")
+    if not any(keys.values()):
+        raise ValueError("Enter TMDB or OpenSubtitles credentials.")
     gui.save_api_keys(None, keys)
-    try:
-        em.tmdb("/configuration")
-    except Exception as exc:
-        raise ValueError("TMDB validation failed. Check the key and network.") from exc
+    if q.get("TMDB_TOKEN") or q.get("TMDB_API_KEY") or not keys["OPENSUBTITLES_API_KEY"]:
+        try:
+            em.tmdb("/configuration")
+        except Exception as exc:
+            raise ValueError("TMDB validation failed. Check the key and network.") from exc
     account = q.get("username","").strip()
     password = q.get("password","")
     api = keys["OPENSUBTITLES_API_KEY"]
@@ -280,7 +297,7 @@ def access(q):
 def command(q):
     import episode_matcher_gui as gui
     op = q["op"]
-    if op in {"season","listings"}:
+    if op in {"season","listings","providers"}:
         return guide(q,gui)
     if op in {"inventory","refreshServer"}:
         import media_servers

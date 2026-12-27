@@ -41,6 +41,10 @@ def annotate(row, samples, refs, df, metadata, folder):
     typical = statistics.median(lengths) if lengths else 0
     if typical and 0 < duration < typical*.55:
         row.update(status="review", reason="Possible bonus feature • much shorter than a typical episode")
+    from season_guide import long_ratio
+    if typical and duration >= long_ratio(typical/60)*typical:
+        row["combined"] = f"{duration/60:.0f} min video · typical episode {typical/60:.0f} min"
+        row.update(status="review",reason="Possible combined file or extended episode • verify running time")
     # Compare each half independently. Never assign a combined file automatically.
     if duration and samples:
         halves = []
@@ -51,8 +55,9 @@ def annotate(row, samples, refs, df, metadata, folder):
                 halves.append(ranked[0]["episode"])
         if len(set(halves)) == 2:
             row.update(status="review", reason=f"Possible combined file • E{halves[0]:02} and E{halves[1]:02} in different halves")
-        elif typical and duration > 1.65*typical:
-            row.update(status="review", reason="Possible combined file or extended episode • verify running time")
+            titles = {ep["episode"]:ep["title"] for ep in metadata["episodes"]}
+            row["combined"] = " → ".join(f"E{n:02} {titles[n]}" for n in halves)
+            row["combinedEpisodes"] = halves
     if not best["reference"] or not samples:
         return
     ref = next((p for p in Path(folder).rglob("*") if p.name == best["reference"] and p.is_file() and not p.is_symlink()), None)
@@ -84,6 +89,13 @@ def signals(row, streams, metadata):
     if re.search(r"(?i)\b(trailer|interviews?|deleted scenes?|behind the scenes|featurette|bonus|outtakes?)\b",
                  title.replace("_"," ")):
         row.update(status="review", reason="Possible extra identified by title or chapter metadata")
+    from season_guide import label
+    if label("",title,"")=="Possible combined release" and not row.get("combined"):
+        row["combined"]="Multiple episode numbers in the filename or media title"
+    if row.get("combined") and row["status"]!="unmatched":
+        if "combined" not in row["reason"].lower():
+            row["reason"]="Possible combined file • "+row["reason"]
+        row["status"]="review"
     row["signals"] = notes
 
 

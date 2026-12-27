@@ -281,6 +281,7 @@ struct SeriesSearch: View {
               get: { s.job.maze == true },
               set: {
                 s.job.maze = $0
+                if $0 { s.job.importOld = false }
                 s.shows = []
                 s.searchIssue = ""
               })
@@ -288,7 +289,7 @@ struct SeriesSearch: View {
             Text("TMDB").tag(false)
             Text("TVmaze").tag(true)
           }.pickerStyle(.segmented).labelsHidden().disabled(s.active)
-          if s.job.maze == true { Text("Uses local subtitles only.").font(.caption) }
+          if s.job.maze == true { Text("OpenSubtitles uses the linked IMDb series. Local files also work.").font(.caption) }
           HStack(spacing: 6) {
             TextField("Title or title (year)", text: $s.query).textFieldStyle(.roundedBorder)
               .onSubmit { s.lookup() }
@@ -361,7 +362,12 @@ struct ScanOptions: View {
           Text(
             "Include the episode code in each filename, for example S01E02.srt. Online versions may use OpenSubtitles downloads."
           ).font(.callout).foregroundStyle(.secondary)
-          Toggle("Import missing references from Desktop/episode-matcher", isOn: $s.job.importOld)
+          if s.job.maze != true {
+            Toggle("Import missing references from Desktop/episode-matcher", isOn: $s.job.importOld)
+          }
+          if !s.job.selections.isEmpty {
+            Text(s.job.variants == 0 ? "Manual online choices are paused in Local only." : "Selected listings take priority over other references.")
+          }
         }
         Section("Local speech recognition") {
           Picker("Check audio", selection: $s.job.audio) {

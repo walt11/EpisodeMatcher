@@ -36,6 +36,11 @@ def last_cue(path):
         return None
 
 
+def long_ratio(minutes):
+    # A half-hour broadcast slot can contain ~21 minutes of actual dialogue.
+    return 1.35 if minutes in (30,60) else 1.65
+
+
 def describe(meta, refs):
     episodes = []
     groups = {}
@@ -58,7 +63,18 @@ def describe(meta, refs):
             continue
         ep=indexed.get(em.episode_code(meta,int(match[0][1])).upper())
         if ep:
-            ep["subtitles"].append(dict(name=path.name,end=last_cue(path)))
+            cue=last_cue(path)
+            ref=dict(name=path.name,end=cue)
+            minutes=ep.get("runtime")
+            if cue and minutes and cue>=minutes*60*long_ratio(minutes):
+                ref["longCut"]=True
+            ep["subtitles"].append(ref)
+    import statistics
+    durations=[ep["runtime"] for ep in episodes if ep.get("runtime")]
+    typical=statistics.median(durations) if durations else 0
+    for ep in episodes:
+        if typical and (ep.get("runtime") or 0)>=typical*long_ratio(typical):
+            ep["longCut"]=True
     return {**meta,"episodes":episodes}
 
 
@@ -80,13 +96,14 @@ def label(title, file, release):
 
 def listings(meta, number):
     selected=next((e for e in meta["episodes"] if e["episode"]==number),None)
-    if not selected or not meta.get("tmdb_id"):
-        raise ValueError("Choose a TMDB episode to compare OpenSubtitles listings.")
+    if not selected:
+        raise ValueError("Choose an episode to compare OpenSubtitles listings.")
     key=os.environ.get("OPENSUBTITLES_API_KEY")
     if not key:
         raise ValueError("Add an OpenSubtitles API key in Settings to compare listings.")
     headers={"Api-Key":key,"User-Agent":"EpisodeMatcher v"+em.VERSION,"Accept":"application/json"}
-    params=dict(parent_tmdb_id=meta["tmdb_id"],season_number=meta["season"],type="episode",
+    identity=parent(meta)
+    params=dict(**identity,season_number=meta["season"],type="episode",
                 languages="en",foreign_parts_only="exclude",order_by="download_count",order_direction="desc")
     # Search each related number and also the shared title. Some catalogs give the
     # combined broadcast a different episode number than either individual part.
@@ -107,7 +124,7 @@ def listings(meta, number):
         for record in result.get("data",[]):
             attr=record.get("attributes") or {}
             details=attr.get("feature_details") or {}
-            if (str(details.get("parent_tmdb_id"))!=str(meta["tmdb_id"])
+            if (not same_series(details,identity)
                 or str(details.get("season_number"))!=str(meta["season"])
                 or attr.get("language")!="en" or attr.get("foreign_parts_only")):
                 continue
@@ -127,3 +144,88 @@ def listings(meta, number):
         buckets.setdefault(entry["part"], []).append(entry)
     rows = [entry for group in zip_longest(*buckets.values()) for entry in group if entry]
     return dict(entries=rows,partial=partial)
+
+
+def imdb_id(value):
+    return value if isinstance(value,str) and re.fullmatch(r"tt[0-9]{7,12}",value) else None
+
+
+def parent(meta):
+    if meta.get("maze_id"):
+        external = imdb_id(meta.get("imdb_id"))
+        if not external:
+            raise ValueError("TVmaze has no IMDb link for this series. Refresh the guide, choose TMDB or add local subtitles.")
+        return {"parent_imdb_id":int(external[2:])}
+    return {"parent_tmdb_id":meta["tmdb_id"]}
+
+
+def same_series(detail, identity):
+    for field, expected in identity.items():
+        raw = str(detail.get(field,"")).removeprefix("tt")
+        if not raw.isdecimal() or int(raw)!=expected:
+            return False
+    return True
+
+
+def other_season(meta, maze_loader):
+    season=meta["season"]
+    if meta.get("maze_id"):
+        external=imdb_id(meta.get("imdb_id"))
+        if not external:
+            raise ValueError("No IMDb link for this TVmaze series.")
+        shows=em.tmdb("/find/"+external,external_source="imdb_id").get("tv_results",[])
+        if len(shows)!=1 or type(shows[0].get("id")) is not int:
+            raise ValueError("No unique TMDB series for this IMDb ID.")
+        return em.tmdb_season(shows[0]["id"],season)
+    ids=em.tmdb(f"/tv/{meta['tmdb_id']}/external_ids")
+    external=imdb_id(ids.get("imdb_id"))
+    if not external:
+        raise ValueError("No IMDb link for this TMDB series.")
+    show=em.request("https://api.tvmaze.com/lookup/shows?imdb="+external)
+    if (show.get("externals") or {}).get("imdb")!=external or type(show.get("id")) is not int:
+        raise ValueError("TVmaze series ID could not be verified.")
+    return maze_loader(show["id"],season)
+
+
+def compare(left,right):
+    """Pair unique titles first so a combined premiere cannot shift the whole season."""
+    def identity(ep):
+        base,part=split_title(ep["title"])
+        return em.normalized_title(base),part
+    a,b=left["episodes"],right["episodes"]
+    remaining={ep["episode"]:ep for ep in b}
+    pairs={}
+    for exact in (True,False):
+        for ep in a:
+            n=ep["episode"]
+            if n in pairs:
+                continue
+            if exact:
+                matches=[r for r in remaining.values() if identity(r)==identity(ep)]
+                if len(matches)!=1 or sum(identity(x)==identity(ep) for x in a)!=1:
+                    continue
+                other=matches[0]
+            elif n in remaining:
+                other=remaining[n]
+            else:
+                continue
+            pairs[n]=remaining.pop(other["episode"])
+    rows=[]
+    for ep in sorted(a,key=lambda e:e["episode"]):
+        other=pairs.get(ep["episode"])
+        notes=[]
+        if not other:
+            notes.append("Only here")
+        else:
+            if ep["episode"]!=other["episode"]:
+                notes.append("Number differs")
+            if identity(ep)!=identity(other):
+                notes.append("Title or part differs")
+            if ep.get("air_date") and other.get("air_date") and ep["air_date"]!=other["air_date"]:
+                notes.append("Air date differs")
+            runtimes=[x.get("runtime") or 0 for x in (ep,other)]
+            if min(runtimes)>0 and max(runtimes)>=long_ratio(min(runtimes))*min(runtimes):
+                notes.append("Possible combined cut")
+        rows.append(dict(left=ep,right=other,issue=" · ".join(notes)))
+    rows.extend(dict(right=x,issue="Other provider only") for x in remaining.values())
+    return {"rows":rows}

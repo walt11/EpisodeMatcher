@@ -64,3 +64,11 @@ For a cross-volume test, supply two writable test folders on different volumes. 
 ```
 
 For integration testing use a disposable TV library. Check same-title shows, renamed films with sidecars, unmounted shares, mounted read-only destinations, an exhausted subtitle quota and playback of ambiguous matches. Test the scheduling hour on AC and battery. Inspect VoiceOver labels and focus order with Full Keyboard Access, and verify a keyboard-only review using Space, Escape and the Scan menu. Server checks should use a dedicated test library and a token with the minimum permissions required. Do not include a token in a command line or in a bug report.
+
+For the multipart regression test, run the following from the project root after building.
+
+```bash
+PYTHONPATH=. PATH="$PWD/.build/vendor/media-tools:$PATH" .build/venv/bin/python scripts/multipart_smoke.py
+```
+
+The test creates a temporary 43-minute MKV and uses simulated OpenSubtitles responses. It verifies that the two selected references match different halves, that the combined file stays in review, and that a missing selection stops the scan. The native smoke test checks TVmaze defaults, the guide comparison, manual subtitle selection and season isolation.

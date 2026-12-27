@@ -89,9 +89,6 @@ extension Store {
     if job.folder.isEmpty { return "Choose the videos for one season." }
     if !folderError.isEmpty { return "Choose an accessible folder with MKV files." }
     if included.isEmpty { return "Select at least one video." }
-    if job.maze == true && (job.variants > 0 || job.importOld || job.refs.isEmpty) {
-      return "For TVmaze, choose local subtitles in Options and turn off legacy import."
-    }
     if job.showID == 0 {
       return shows.isEmpty
         ? "Find a series to match these videos." : "Select the correct series from the results."
@@ -203,7 +200,6 @@ extension Store {
       next.title = meta.text("show")
       next.maze = meta.int("maze_id") > 0
       next.showID = next.maze == true ? meta.int("maze_id") : meta.int("tmdb_id")
-      if next.maze == true { next.variants = 0 }
       next.poster = meta.text("poster")
       next.season = meta.int("season")
       next.folder = plan.text("input")

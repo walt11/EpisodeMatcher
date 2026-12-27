@@ -247,7 +247,7 @@ struct Preferences: View {
             "Get TMDB credentials",
             destination: URL(string: "https://www.themoviedb.org/settings/api")!)
         } header: {
-          Text("TMDB · Series search and episode details")
+          Text("TMDB · Optional for TVmaze unless comparing guides")
         }
         Section {
           SecureField("Application API key", text: $subtitle)

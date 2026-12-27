@@ -55,6 +55,7 @@ struct SeasonGuide: View {
   @State private var result = JSON()
   @State private var error = ""
   @State private var filter = ""
+  @State private var providers = false
   @State private var comparison: GuideSelection?
   @State private var refreshing = false
   @State private var revision = 0
@@ -79,6 +80,10 @@ struct SeasonGuide: View {
           ).foregroundStyle(.secondary)
         }
         Spacer()
+        if !episodes.isEmpty {
+          Button("Compare Guides…") { providers = true }.disabled(s.active)
+            .background { if s.testing { SidebarProbe(name: "Providers").allowsHitTesting(false) } }
+        }
         Button("Refresh", systemImage: "arrow.clockwise") { revision += 1 }.disabled(
           refreshing || s.active
         ).help("Refresh season details from " + key.provider)
@@ -93,7 +98,7 @@ struct SeasonGuide: View {
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 14) {
             ForEach(Array(filtered.enumerated()), id: \.offset) { _, ep in
-              GuideEpisode(ep: ep, maze: key.maze) {
+              GuideEpisode(ep: ep, interactive: true) {
                 comparison = GuideSelection(id: ep.int("episode"))
               }.id(ep.int("episode"))
               Divider()
@@ -113,6 +118,7 @@ struct SeasonGuide: View {
     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .task(id: revision) { await load() }
       .onDisappear { if s.busy == "season" { s.stop() } }
+      .sheet(isPresented: $providers) { ProviderComparison(key: key) }
       .sheet(item: $comparison) { choice in
         SubtitleComparison(key: key, episodes: episodes, selected: choice.id)
       }
@@ -149,7 +155,7 @@ struct SeasonGuide: View {
 struct GuideEpisode: View {
   @EnvironmentObject var s: Store
   let ep: JSON
-  let maze: Bool
+  let interactive: Bool
   let compare: () -> Void
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -181,8 +187,17 @@ struct GuideEpisode: View {
         Label("Related listings · " + group.map(code).joined(separator: ", "), systemImage: "link")
           .font(.callout).foregroundStyle(.orange)
       }
+      if ep["longCut"] as? Bool == true {
+        Label("Longer than usual · possible combined cut", systemImage: "film.stack").foregroundStyle(.orange)
+      }
       CachedReferences(ep: ep)
-      if !maze {
+      if interactive {
+        if let id = s.job.selections[String(ep.int("episode"))] {
+          HStack {
+            Text("File \(String(id)) · " + (s.job.variants == 0 ? "Paused in Local only" : "Selected for scan")).font(.callout.bold())
+            Button("Clear") { s.job.selectSubtitle(nil, for: ep.int("episode")) }.buttonStyle(.link)
+          }
+        }
         Button("Compare OpenSubtitles…", systemImage: "captions.bubble") { compare() }.buttonStyle(
           .link
         )
@@ -201,6 +216,7 @@ struct CachedReferences: View {
       Text(
         "Cached · " + ref.text("name")
           + (ref.int("end") > 0 ? " · Last cue " + timestamp(ref.num("end")) : "")
+          + (ref["longCut"] as? Bool == true ? " · Possible combined cut" : "")
       )
       .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
     }
@@ -218,6 +234,7 @@ struct SubtitleComparison: View {
   @State private var revision = 0
   @State private var filter = ""
   @State private var part = ""
+  var targetCode: String { String(format: "S%02dE%02d",key.season,selected) }
   var labels: [String] { Set(response.list("entries").map { $0.text("part") }).sorted() }
   var related: [JSON] {
     let target = episodes.first { $0.int("episode") == selected }
@@ -234,18 +251,18 @@ struct SubtitleComparison: View {
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Compare subtitle listings").font(.title2.bold())
+      Text("Choose subtitles for " + targetCode).font(.title2.bold())
       Text(
         "A title without a part number can refer to either part or a combined broadcast. Compare the release name and episode codes. Provider numbering can differ."
       ).fixedSize(horizontal: false, vertical: true)
       Divider()
       HStack(alignment: .top, spacing: 16) {
         VStack(alignment: .leading) {
-          Text("TMDB · Season \(key.season)").font(.headline)
+          Text("\(key.provider) · Season \(key.season)").font(.headline)
           ScrollView {
             VStack(alignment: .leading, spacing: 10) {
               ForEach(Array(related.enumerated()), id: \.offset) { _, ep in
-                GuideEpisode(ep: ep, maze: true) {}
+                GuideEpisode(ep: ep, interactive: false) {}
                 Divider()
               }
             }
@@ -300,6 +317,18 @@ struct SubtitleComparison: View {
                     Text(row.text("file") + " · File ID " + String(row.int("id"))).font(.caption)
                       .foregroundStyle(.secondary)
                   }.textSelection(.enabled)
+                  let id = row.int("id")
+                  let used = s.job.selections.first { $0.value == id }?.key
+                  if let used {
+                    Text("Selected for " + code(Int(used) ?? 0)).foregroundStyle(.secondary)
+                  } else {
+                    Button("Use for " + targetCode) {
+                      s.job.selectSubtitle(id, for: selected)
+                      dismiss()
+                    }.disabled(s.job.variants == 0).background {
+                      if s.testing { SidebarProbe(name: "Select-\(id)").allowsHitTesting(false) }
+                    }
+                  }
                   Divider()
                 }
               }
@@ -310,7 +339,8 @@ struct SubtitleComparison: View {
       Divider()
       HStack {
         Text(
-          "Top search results only. Viewing listings won’t download files or change scan choices."
+          s.job.variants == 0 ? "Local only is on. Enable online versions in Matching → Options to select a file." :
+          "Only the selected file will be used for this episode. Downloads happen during scans and may use quota."
         ).font(.caption).foregroundStyle(.secondary)
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).background {
@@ -336,6 +366,83 @@ struct SubtitleComparison: View {
           q["episode"] = selected
           response = try await s.call("listings", q)
         } catch { self.error = error.localizedDescription }
+      }
+  }
+}
+
+private struct ProviderComparison: View {
+  @EnvironmentObject var s: Store
+  @Environment(\.dismiss) var dismiss
+  let key: SeasonKey
+  @State private var rows = [JSON]()
+  @State private var error = ""
+  @State private var differences = false
+  @State private var revision = 0
+  var changed: [JSON] { rows.filter { !$0.text("issue").isEmpty } }
+
+  func cell(_ ep: JSON) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      if ep.isEmpty {
+        Text("No counterpart").foregroundStyle(.secondary)
+      } else {
+        Text(code(ep.int("episode")) + "  " + ep.text("title")).bold()
+        Text([ep.text("air_date"), ep.int("runtime") > 0 ? "\(ep.int("runtime")) min" : ""]
+          .filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Season \(key.season) · Compare guides").font(.title2.bold())
+        Spacer()
+        Toggle("Differences only (\(changed.count))", isOn: $differences)
+      }
+      Text("Unique titles are paired first, then episode numbers. Scans keep \(key.provider) numbering.")
+        .foregroundStyle(.secondary)
+      HStack {
+        Text(key.provider).frame(maxWidth: .infinity, alignment: .leading)
+        Text(key.maze ? "TMDB" : "TVmaze").frame(maxWidth: .infinity, alignment: .leading)
+      }.font(.headline)
+      Divider()
+      if !error.isEmpty {
+        Text(error).foregroundStyle(.orange)
+        Button("Retry") { revision += 1 }
+        Spacer()
+      } else if rows.isEmpty {
+        ProgressView("Finding the linked series…").frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 10) {
+            if differences && changed.isEmpty { Text("No differences found.") }
+            ForEach(Array((differences ? changed : rows).enumerated()), id: \.offset) { _, row in
+              HStack(alignment: .top) { cell(row.obj("left")); cell(row.obj("right")) }
+              if !row.text("issue").isEmpty {
+                Label(row.text("issue"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+              }
+              Divider()
+            }
+          }
+        }
+      }
+      HStack {
+        Link("TVmaze · CC BY-SA", destination: URL(string: "https://www.tvmaze.com/api")!)
+        Spacer()
+        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).background {
+          if s.testing && !rows.isEmpty { SidebarProbe(name: "CloseProviders").allowsHitTesting(false) }
+        }
+      }
+    }.padding(20).frame(width: 700, height: 510)
+      .onDisappear { if s.busy == "providers" { s.stop() } }
+      .task(id: revision) {
+        error = ""
+        if s.testing {
+          rows = s.guideFixture.obj("metadata").list("episodes").map { ["left": $0,"right":$0] }
+          return
+        }
+        do { rows = try await s.call("providers", key.request).list("rows") }
+        catch { self.error = error.localizedDescription }
       }
   }
 }

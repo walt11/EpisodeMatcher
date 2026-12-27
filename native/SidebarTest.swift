@@ -91,7 +91,9 @@ extension EpisodeMatcher {
     s.focus = 2
     print("Preview playback, match seek, close, reopen, row change and missing file passed")
     s.clearSource()
-    s.job.title = "Coastal Stories"
+    s.job.importOld = true
+    s.choose(["name":"Coastal Stories","id":174,"maze":true])
+    guard s.job.variants == 1 && !s.job.importOld else { throw RunError("TVmaze defaults") }
     s.job.season = 6
     let parts: [JSON] = (1...2).map { (part:Int) -> JSON in
       [
@@ -124,9 +126,21 @@ extension EpisodeMatcher {
             throw RunError("Season details did not load")
           }
           if width == 970 { try await capture("Guide") }
+          try await click("Providers", edge: false)
+          guard let guides = window.attachedSheet else { throw RunError("No guides sheet") }
+          try await click("CloseProviders", edge: false, sheet: guides)
           try await click("Compare-S06E01", edge: false)
           guard let sheet = window.attachedSheet else { throw RunError("No comparison sheet") }
-          try await click("CloseComparison", edge: false, sheet: sheet)
+          if width == 970 {
+            try await click("Select-100", edge: false, sheet: sheet)
+            guard (s.job.request["choices"] as? [String:Int])?["1"] == 100 else { throw RunError("Manual selection failed") }
+            var other = s.job
+            other.season += 1
+            guard other.selections.isEmpty else { throw RunError("Selection leaked into another season") }
+            s.job.selectSubtitle(nil,for:1)
+          } else {
+            try await click("CloseComparison", edge: false, sheet: sheet)
+          }
           print("Season guide and subtitle comparison passed")
         }
         if page == .review {

@@ -3,11 +3,13 @@ EPISODE MATCHER — Apple Silicon Mac
 
 1. Drag Episode Matcher.app onto the Applications shortcut.
 2. Open the app from Applications.
-3. In Settings, add your TMDB read token (or API key) and OpenSubtitles API key.
+3. Add a TMDB token for TMDB or guide comparisons. TVmaze needs no TMDB key.
+   For online subtitles, add your OpenSubtitles API key and login in Settings.
    If your old CLI login was saved in Keychain, leave username/password blank.
 4. In Set Up Scan, drop a season folder or choose individual videos.
    Choose the series and season. Episode Guide shows the episodes before scanning.
-   Select Compare OpenSubtitles on a TMDB episode to inspect release labels.
+   Choose Compare Guides to check for differences in episode numbering.
+   Select Compare OpenSubtitles on either provider to choose a specific file.
    Return to Videos, check which files to include and click Scan Season.
 5. In Review Matches, use To Review to inspect uncertain files.
    Choose an episode and verify it, or skip the file. Click Preview Renames

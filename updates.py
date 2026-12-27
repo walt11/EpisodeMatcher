@@ -1,3 +1,3 @@
 """Marketing version and monotonic Sparkle build number."""
-VERSION = "3.7.0"
-BUILD = 30700
+VERSION = "3.8.0"
+BUILD = 30800

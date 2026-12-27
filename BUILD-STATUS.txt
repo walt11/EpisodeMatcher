@@ -1,17 +1,22 @@
-Episode Matcher 3.7.0 • build 30700 • Apple Silicon • macOS 26+
+Episode Matcher 3.8.0 • build 30800 • Apple Silicon • macOS 26+
 
 Verification on the M1 build Mac
-* 117 source tests passed, including incomplete journals, corrupt copies,
+* 126 source tests passed, including incomplete journals, corrupt copies,
   unavailable storage, network failures and 500 synthetic title claims.
 * 128 ARM64-compatible native binaries passed dependency checks.
 * App and disk image passed Developer ID signature checks. A copy from
   the mounted image passed the native interface and worker tests.
 * The packaged worker retrieved Parks and Recreation season 6 from
   TVmaze, grouped both London parts and returned distinct summaries.
-  OpenSubtitles comparisons used simulated listings for London,
-  London Part 1 and London Part 2. No live account was tested.
-* Sidebar, season grid, Episode Guide and subtitle comparison clicks
-  passed at widths 970 and 1230.
+  The linked IMDb series ID was tt1266020. TVmaze local scans and
+  cached rescans without a subtitle folder passed.
+* A synthetic 43-minute MKV matched different London episodes in each
+  half and stayed in review. A stale manual file choice stopped the scan.
+  TMDB comparisons, OpenSubtitles listings and downloads were simulated.
+  No live account was tested.
+* Sidebar, season grid, Episode Guide, Compare Guides and subtitle
+  comparison clicks passed at widths 970 and 1230. The narrow window
+  test also selected a subtitle and verified season isolation.
   Settings opened. Draft persistence, invalidation, queue failures and
   exclusion of free-form log data from diagnostics passed.
 * Synthetic MKV scan, timed evidence, duplicates, numbering, subtitles,

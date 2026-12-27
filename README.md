@@ -14,7 +14,7 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 
 ## Match a season
 
-1. Open **Settings**. Enter a [TMDB](https://www.themoviedb.org/settings/api) read token or API key. For online reference downloads, add your [OpenSubtitles](https://www.opensubtitles.com/) API key and login. Leave the account fields empty to reuse an existing saved login. **Check Keychain** tests access with a temporary item.
+1. Open **Settings**. For TMDB or guide comparisons, enter a [TMDB](https://www.themoviedb.org/settings/api) read token or API key. For online reference downloads, add your [OpenSubtitles](https://www.opensubtitles.com/) API key and login. Leave the account fields empty to reuse an existing saved login. **Check Keychain** tests access with a temporary item.
 2. In **Set Up Scan**, drop a folder or choose individual MKVs from one folder. Use the checkboxes to exclude extras. **Include subfolders** controls which videos appear.
 3. Enter the series title and optional year, click **Find**, choose the series and set the season. For cached series, enter `tmdb:123` with the actual ID. Keep the current folders to rename in place. The menu beside **Scan Season** offers **Test Folder Access**, which creates and removes a temporary file and hard link.
 4. Open **Options** to import local subtitles, choose up to three reference versions per episode or adjust speech recognition. Choose **Local only** to avoid subtitle downloads. Each online reference may consume quota.
@@ -26,7 +26,9 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 
 In **Set Up Scan**, choose a series and season to open **Episode Guide**. You can do this without adding videos. Filter by episode code, air date, title or words from a synopsis. The guide shows the provider’s numbering, air dates, runtimes, summaries and available TMDB stills. Related titles such as \`London (1)\` and \`London (2)\` are marked together. Switch back to **Videos** to check your file selection.
 
-For a TMDB season, choose **Compare OpenSubtitles** beside an episode. The app searches the top English listings by episode number, related numbers and shared title using your OpenSubtitles application key. The comparison shows the provider's episode number, release name, filename and file ID. Filter by part label to separate individual parts, possible combined releases and ambiguous results. Viewing listings does not request download links or select files for scanning. TVmaze remains available with local references only.
+With either series source, choose **Compare OpenSubtitles** beside an episode. The app searches the top English listings by episode number, related numbers and shared title using your OpenSubtitles application key. The comparison shows the provider's episode number, release name, filename and file ID. Filter by part label to separate individual parts, possible combined releases and ambiguous results. Viewing listings does not request download links or select files for scanning. Click **Use for S06E01** (or the displayed episode code) to select a specific file for that episode. The scan downloads it if needed, verifies the series and season, and uses it exclusively for that episode. Click **Clear** to return to automatic matching. **Local only** pauses these choices.
+
+Choose **Compare Guides** to check TMDB against TVmaze. Unique titles are paired first, then remaining numbers. **Differences only** highlights shifted numbering, missing entries, title changes, air dates and possible combined cuts. Your selected provider controls numbering. Review Matches flags long videos, multiple episode codes and distinct dialogue matches in each half for manual review.
 
 An unqualified title such as \`London\` is ambiguous. A name containing \`S06E01E02\` suggests a combined episode. Check the file against the synopsis and dialogue before including it. For cached subtitles, **Last cue** shows the latest timed subtitle ending, which can help distinguish a single part from a combined broadcast. Neither the cue time nor the provider's runtime proves the cut. The app does not split video files or change episode numbers based on these hints.
 
@@ -62,7 +64,7 @@ For a different destination volume, enable **Naming → Verified transfer**. Thi
 
 Chapter and filename hints can flag contradictory matches. Competing files receive suggestions based on available episodes and dialogue scores. These suggestions and the Probable label are heuristics for review. Only high-confidence rows start included. Videos with identical samples and size are checked by full content hash before reusing a result. To number episodes continuously across seasons, enter the previous episode count with a plus sign in Naming, such as \`+24\` to start at 025.
 
-Choose TVmaze in Set Up Scan if TMDB is unavailable. Select a series, then supply local SRT, VTT or TXT references in Options. TVmaze has its own cached IDs and uses numbered episodes. Legacy imports and OpenSubtitles retrieval require TMDB. Episode data provided by [TVmaze](https://www.tvmaze.com/api) is available under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
+Choose TVmaze in Set Up Scan to search without a TMDB key. TVmaze automatically disables legacy imports and keeps your subtitle preference. OpenSubtitles uses the linked IMDb series ID. If the link is missing, choose TMDB or supply local SRT, VTT or TXT files in Options. Comparing both providers requires a TMDB key and an IMDb link. Episode data provided by [TVmaze](https://www.tvmaze.com/api) is available under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## Queue and automation
 

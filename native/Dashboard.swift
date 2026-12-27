@@ -116,7 +116,7 @@ struct Welcome: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       Text("Match your first season").font(.largeTitle.bold())
-      Label("Find a series with TMDB or use TVmaze with local subtitles.", systemImage: "1.circle")
+      Label("Find a series with TMDB or TVmaze.", systemImage: "1.circle")
       Label("Drop one season folder and uncheck any unwanted files.", systemImage: "2.circle")
       Label("Scan, check uncertain matches, then preview the filenames.", systemImage: "3.circle")
       Text("Your videos stay on this Mac or your connected drives. You decide when files move.")

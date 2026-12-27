@@ -35,7 +35,7 @@ class SeasonGuideTests(TestCase):
         (self.root/"S06E01.108.srt").symlink_to(self.root/"S06E01.105.srt")
         a,b=guide.describe(self.meta,self.root)["episodes"]
         self.assertEqual(a["related"], [1,2])
-        self.assertEqual(a["subtitles"],[dict(name="S06E01.105.srt",end=2576)])
+        self.assertEqual(a["subtitles"],[dict(name="S06E01.105.srt",end=2576,longCut=True)])
         self.assertEqual(b["subtitles"],[])
         self.assertEqual(b["part"],2)
         self.assertNotIn("subtitles",self.meta["episodes"][0])
@@ -105,3 +105,108 @@ class SeasonGuideTests(TestCase):
             ep=em.tmdb_season(123,6)["episodes"][0]
         self.assertEqual((ep["air_date"],ep["runtime"],ep["overview"],ep["still"]),
                          ("2013-09-26",43,"Test synopsis","/image.jpg"))
+
+    def test_provider_comparison_preserves_shift_and_split(self):
+        left=dict(self.meta,episodes=self.meta["episodes"]+[dict(episode=3,title="Next")])
+        right=dict(episodes=[dict(episode=1,title="London",runtime=43),dict(episode=2,title="Next")])
+        rows=guide.compare(left,right)["rows"]
+        self.assertIn("combined",rows[0]["issue"])
+        self.assertEqual(rows[1]["issue"],"Only here")
+        self.assertEqual(rows[2]["right"]["episode"],2)
+        self.assertIn("Number",rows[2]["issue"])
+
+    def test_both_providers_use_external_id(self):
+        maze=dict(maze_id=174,season=6,imdb_id="tt1266020")
+        with patch.object(em,"tmdb",return_value={"tv_results":[{"id":123}]}), patch.object(em,"tmdb_season",return_value=self.meta) as tmdb:
+            self.assertEqual(guide.other_season(maze,None),self.meta)
+            tmdb.assert_called_once_with(123,6)
+        with patch.object(em,"tmdb",return_value={"imdb_id":"tt1266020"}), patch.object(em,"request",return_value=dict(id=174,externals=dict(imdb="tt1266020"))):
+            self.assertEqual(guide.other_season(self.meta,lambda n,s:(n,s)),(174,6))
+        with patch.object(em,"tmdb",return_value={"tv_results":[{"id":1},{"id":2}]}):
+            with self.assertRaisesRegex(ValueError,"unique"):
+                guide.other_season(maze,None)
+
+    def test_maze_listings_ignore_wrong_series(self):
+        maze=dict(self.meta,maze_id=174,imdb_id="tt0123456")
+        del maze["tmdb_id"]
+        def result(parent):
+            return dict(attributes=dict(language="en",feature_details=dict(parent_imdb_id=parent,
+                season_number=6,episode_number=1,title="London"),files=[dict(file_id=parent)]))
+        with patch.dict("os.environ",OPENSUBTITLES_API_KEY="test"),patch.object(em,"request",return_value=dict(data=[result(123456),result(9)])) as req:
+            entries=guide.listings(guide.describe(maze,self.root),1)["entries"]
+            self.assertEqual([r["id"] for r in entries],[123456])
+            self.assertIn("parent_imdb_id=123456",req.call_args.args[0])
+            with self.assertRaisesRegex(ValueError,"IMDb"):
+                guide.listings(guide.describe(dict(maze,imdb_id=None),self.root),1)
+
+    def test_manual_choice_overrides_cache_and_downloads_once(self):
+        maze=dict(maze_id=174,season=6,show="Test",imdb_id="tt1266020",episodes=self.meta["episodes"][:1])
+        path=self.root/"season.json"
+        em.json_write(path,maze)
+        text="00:00:00,100 --> 00:20:00,000\n"+" ".join(f"phrase{i}" for i in range(120))
+        (self.root/"S06E01.9.srt").write_text(text)
+        args=em.argparse.Namespace(metadata=path,refs=self.root,language="en",choices={1:42},variants=3)
+        with patch.dict("os.environ",OPENSUBTITLES_API_KEY="test"),patch.object(em,"opensubtitles_session",return_value=("https://example.org","login")),patch.object(guide,"listings",return_value={"entries":[{"id":42}]}),patch.object(em,"request",side_effect=[{"link":"https://example.org/file"},text.encode()]) as request:
+            em.cmd_fetch(args)
+            em.cmd_fetch(args)
+            self.assertEqual(request.call_count,2)
+            self.assertEqual(request.call_args_list[0].args[2]["file_id"],42)
+        self.assertEqual(em.reference_index(self.root,maze,args.choices)[0][1][0][0],"S06E01.selected.42.srt")
+        automatic=em.reference_index(self.root,maze)[0][1]
+        self.assertEqual([x[0] for x in automatic],["S06E01.9.srt"])
+
+    def test_auto_maze_avoids_combined_and_wrong_part(self):
+        maze=dict(maze_id=174,season=6,show="Test",imdb_id="tt1266020",episodes=self.meta["episodes"][:1])
+        path=self.root/"season.json"
+        em.json_write(path,maze)
+        args=em.argparse.Namespace(metadata=path,refs=self.root,language="en",variants=1)
+        def row(n,title):
+            return dict(attributes=dict(language="en",feature_details=dict(parent_imdb_id=1266020,
+                season_number=6,episode_number=1,title=title),files=[dict(file_id=n)]))
+        data=[row(10,"London"),row(11,"London Part 2"),row(12,"London Part 1")]
+        with patch.dict("os.environ",OPENSUBTITLES_API_KEY="test"),patch.object(em,"opensubtitles_session",return_value=("https://example.org","login")),patch.object(em,"request",side_effect=[{"data":data},{"link":"https://example.org/file"},b"bad"]) as request:
+            em.cmd_fetch(args)
+            self.assertEqual(request.call_args_list[1].args[2]["file_id"],12)
+            self.assertIn("parent_imdb_id=1266020",request.call_args_list[0].args[0])
+
+    def test_long_cut_without_dialogue_and_filename(self):
+        import evidence
+        for duration,name in [(2590,"disc.mkv"),(1320,"Show.S06E01E02.mkv")]:
+            row=dict(status="high",duration_seconds=duration,candidates=em.rank([],{}, {},self.meta,duration,"subtitle"),source=name,reason="OK")
+            evidence.annotate(row,[],{}, {},self.meta,self.root)
+            evidence.signals(row,[],self.meta)
+            self.assertTrue(row["combined"])
+            self.assertEqual(row["status"],"review")
+
+    def test_tvmaze_account_without_tmdb(self):
+        import episode_matcher_gui as gui
+        from unittest.mock import Mock
+        backend=Mock()
+        backend.get_password.return_value=None
+        with patch.dict("os.environ",{},clear=True),patch.object(gui,"native_keychain",return_value=backend),patch.object(gui,"verify_and_save_account") as login,patch.object(em,"tmdb") as tmdb:
+            desktop.access(dict(op="save",OPENSUBTITLES_API_KEY="test",username="test",password="test"))
+            tmdb.assert_not_called()
+            login.assert_called_once()
+            backend.set_password.assert_called_once()
+
+    def test_cached_maze_guide_refreshes_id(self):
+        folder=desktop.season_folder(174,6,True)
+        folder.mkdir(parents=True)
+        meta=dict(self.meta,maze_id=174)
+        del meta["tmdb_id"]
+        em.json_write(folder/"season.json",meta)
+        with patch.object(desktop,"maze_season",return_value=dict(meta,imdb_id="tt1266020")):
+            result=desktop.command(dict(op="season",showID=174,season=6,maze=True))
+            self.assertEqual(result["metadata"]["imdb_id"],"tt1266020")
+            self.assertEqual(em.json_read(folder/"season.json")["imdb_id"],"tt1266020")
+
+    def test_broadcast_slot_vs_ad_free_combined_cut(self):
+        import evidence
+        for ep in self.meta["episodes"]:
+            ep["runtime"]=30
+        for minutes in (22,30,43):
+            row=dict(status="high",duration_seconds=minutes*60,candidates=[dict(reference=None)])
+            evidence.annotate(row,[],{}, {},self.meta,self.root)
+            self.assertEqual("combined" in row,minutes==43)
+        (self.root/"S06E01.srt").write_text("00:00:01,000 --> 00:42:56,500\nHello")
+        self.assertTrue(guide.describe(self.meta,self.root)["episodes"][0]["subtitles"][0]["longCut"])

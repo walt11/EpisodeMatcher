@@ -20,6 +20,20 @@ struct Job: Codable, Identifiable {
   var device = "auto", model = "small", audio = "auto"
   var files = [String]()
   var maze: Bool?
+  var subtitleChoices: [String:Int]?
+  var choiceScope: String { "\(maze == true ? "maze" : "tmdb")-\(showID)-\(season)-" }
+  var selections: [String:Int] {
+    var result = [String:Int]()
+    for (key, file) in subtitleChoices ?? [:] where key.hasPrefix(choiceScope) {
+      result[String(key.dropFirst(choiceScope.count))] = file
+    }
+    return result
+  }
+  mutating func selectSubtitle(_ file: Int?, for episode: Int) {
+    var values = subtitleChoices ?? [:]
+    values[choiceScope + String(episode)] = file
+    subtitleChoices = values
+  }
   var originWatch: UUID?
   var failure: String?
   var attempts: Int?
@@ -31,6 +45,9 @@ struct Job: Codable, Identifiable {
     for key in ["observed", "originWatch", "failure", "attempts", "retryAfter"] {
       result.removeValue(forKey: key)
     }
+    result.removeValue(forKey: "subtitleChoices")
+    if variants > 0 { result["choices"] = selections }
+    if maze == true { result["importOld"] = false }
     return result
   }
 }
@@ -150,7 +167,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   var missing: [Int] { episodes.map { $0.int("episode") }.filter { !assigned.values.contains($0) } }
   var scoreCount: Int { rows.filter { $0.text("status") == "high" }.count }
   var isScan: Bool { busy == "scan" }
-  var canCancel: Bool { ["scan", "download", "search", "season", "listings"].contains(busy) }
+  var canCancel: Bool { ["scan", "download", "search", "season", "listings", "providers"].contains(busy) }
   func save(_ jobs: [Job], _ key: String) {
     guard !testing else { return }
     do { UserDefaults.standard.set(try JSONEncoder().encode(jobs), forKey: key) } catch {
@@ -262,7 +279,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
       note(
         [
           "scan": "Scanning season…", "season": "Loading season details…",
-          "listings": "Searching OpenSubtitles…", "search": "Finding series…",
+          "providers": "Comparing episode guides…", "listings": "Searching OpenSubtitles…", "search": "Finding series…",
           "apply": "Updating filenames…",
           "preview": "Checking files…", "download": "Preparing download…",
           "volume": "Testing folders…", "save": "Verifying credentials…",
@@ -368,7 +385,6 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   func choose(_ show: JSON) {
     job.maze = show["maze"] as? Bool
     if job.maze == true {
-      job.variants = 0
       job.importOld = false
     }
     job.showID = show.int("id")
@@ -400,7 +416,8 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     } else {
       if jobs.contains(where: {
         $0.showID == next.showID && $0.season == next.season && $0.folder == next.folder
-          && Set($0.files) == Set(next.files)
+          && ($0.maze == true) == (next.maze == true) && $0.selections == next.selections
+          && $0.variants == next.variants && Set($0.files) == Set(next.files)
       }) {
         page = .queue
         if mode == "scan" { runQueue() } else { note("This season is already queued.") }
