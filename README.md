@@ -26,6 +26,7 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 
 | Action | Shortcut |
 | --- | --- |
+| Show or hide the sidebar | ⌃⌘S |
 | New scan | ⌘N |
 | Open a folder or individual videos | ⌘O or ⇧⌘O |
 | Scan season | ⌘R |

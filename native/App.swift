@@ -185,10 +185,7 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
       guard s.verified["2"] == 2, s.skipped.contains(1), s.assigned["1"] == nil else {
         throw RunError("Lost draft")
       }
-      for page in Page.allCases {
-        s.page = page
-        try await Task.sleep(for: .milliseconds(200))
-      }
+      try await testSidebar(s)
       try FileManager.default.removeItem(at: temp)
       print("Native interface and worker passed")
       exit(0)

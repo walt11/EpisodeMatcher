@@ -4,22 +4,22 @@ struct Workspace: View {
   @EnvironmentObject var s: Store
   @Environment(\.openSettings) var settings
 
+  @State private var sidebarVisible = true
   var body: some View {
-    NavigationSplitView {
-      List(selection: $s.page) {
-        Section("Workspace") {
-          item(.scan)
-          item(.review, s.rows.count)
-          item(.queue, s.jobs.count)
-        }
-        Section("Library") {
-          item(.history)
-          item(.watch, s.watches.count)
-          item(.log)
-        }
-      }.listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 172, ideal: 199, max: 226)
-        .safeAreaInset(edge: .bottom) {
+    HStack(spacing: 0) {
+      if sidebarVisible {
+        VStack(spacing: 0) {
+          VStack(alignment: .leading, spacing: 3) {
+            heading("Workspace")
+            item(.scan)
+            item(.review, s.rows.count)
+            item(.queue, s.jobs.count)
+            heading("Library").padding(.top, 12)
+            item(.history)
+            item(.watch, s.watches.count)
+            item(.log)
+          }.padding(.horizontal, 8).padding(.vertical, 10)
+          Spacer(minLength: 8)
           VStack(alignment: .leading, spacing: 12) {
             if s.isScan, let first = s.jobs.first {
               Button {
@@ -44,10 +44,15 @@ struct Workspace: View {
               Label("Settings…", systemImage: "gearshape").frame(
                 maxWidth: .infinity, alignment: .leading
               ).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Accounts, speech models and updates (⌘,)")
+            }.buttonStyle(.plain).background {
+              if CommandLine.arguments.contains("--native-test") {
+                SidebarProbe(name: "Settings").allowsHitTesting(false)
+              }
+            }.help("Accounts, speech models and updates (⌘,)")
           }.padding(16)
-        }
-    } detail: {
+        }.frame(width: 199).background(.bar)
+        Divider()
+      }
       VStack(spacing: 0) {
         Group {
           switch s.page {
@@ -72,25 +77,32 @@ struct Workspace: View {
             TaskControls()
           }.padding(.horizontal).frame(height: 44).background(.bar)
         }
-      }.navigationTitle(s.page.rawValue)
-        .navigationSubtitle(subtitle)
-        .toolbar {
-          ToolbarItemGroup(placement: .primaryAction) {
-            if s.page == .scan {
-              Button("Open Folder", systemImage: "folder") { s.browse() }.help(
-                "Choose video folder (⌘O)")
-              Button("Scan Options", systemImage: "slider.horizontal.3") { s.optionsOpen = true }
-                .help("Subtitles, speech and destination")
-            }
-            if s.page == .history {
-              Button("Refresh", systemImage: "arrow.clockwise") { s.refreshHistory() }.disabled(
-                s.active)
-            }
-            Button("New Scan", systemImage: "plus") { s.startNewScan() }.help(
-              "Start a new scan (⌘N)")
-          }
-        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }.frame(minWidth: 960, minHeight: 610)
+      .navigationTitle(s.page.rawValue)
+      .navigationSubtitle(subtitle)
+      .toolbar {
+        ToolbarItem(placement: .navigation) {
+          Button("Toggle Sidebar", systemImage: "sidebar.left") { sidebarVisible.toggle() }
+            .keyboardShortcut("s", modifiers: [.command, .control])
+            .help("Show or hide the sidebar")
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+          if s.page == .scan {
+            Button("Open Folder", systemImage: "folder") { s.browse() }.help(
+              "Choose video folder (⌘O)")
+            Button("Scan Options", systemImage: "slider.horizontal.3") { s.optionsOpen = true }
+              .help("Subtitles, speech and destination")
+          }
+          if s.page == .history {
+            Button("Refresh", systemImage: "arrow.clockwise") { s.refreshHistory() }.disabled(
+              s.active)
+          }
+          Button("New Scan", systemImage: "plus") { s.startNewScan() }.help(
+            "Start a new scan (⌘N)")
+        }
+      }
+
       .onChange(of: s.page) { _, page in if page == .history && !s.active { s.refreshHistory() } }
       .onChange(of: s.busy) { old, new in
         if new.isEmpty && s.page == .history
@@ -127,8 +139,30 @@ struct Workspace: View {
         Text(s.error ?? s.info)
       }
   }
+  func heading(_ label: String) -> some View {
+    Text(label).font(.caption.bold()).foregroundStyle(.secondary)
+      .padding(.horizontal, 8).padding(.bottom, 3).accessibilityAddTraits(.isHeader)
+  }
   func item(_ page: Page, _ count: Int = 0) -> some View {
-    Label(page.rawValue, systemImage: page.icon).tag(page).badge(count)
+    let selected = s.page == page
+    return Button {
+      s.page = page
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: page.icon).frame(width: 20).accessibilityHidden(true)
+        Text(page.rawValue).lineLimit(1).minimumScaleFactor(0.88)
+        Spacer(minLength: 0)
+        if count > 0 { Text(String(count)).font(.caption.monospacedDigit()) }
+      }.padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(SidebarStyle(selected: selected))
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .background {
+      if CommandLine.arguments.contains("--native-test") {
+        SidebarProbe(name: page.rawValue).allowsHitTesting(false)
+      }
+    }
   }
   var subtitle: String {
     switch s.page {
@@ -220,5 +254,23 @@ struct Activity: View {
         }.overlay { if entries.isEmpty { ContentUnavailableView.search(text: query) } }
       }
     }
+  }
+}
+
+private struct SidebarStyle: ButtonStyle {
+  let selected: Bool
+  @State private var hovered = false
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(
+        selected ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary
+      )
+      .background(
+        selected
+          ? Color(nsColor: .selectedContentBackgroundColor)
+          : Color.primary.opacity(hovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 8)
+      )
+      .opacity(configuration.isPressed ? 0.65 : 1)
+      .onHover { hovered = $0 }
   }
 }
