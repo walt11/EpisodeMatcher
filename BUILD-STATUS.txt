@@ -1,12 +1,17 @@
-Episode Matcher 3.6.1 • build 30601 • Apple Silicon • macOS 26+
+Episode Matcher 3.7.0 • build 30700 • Apple Silicon • macOS 26+
 
 Verification on the M1 build Mac
-* 109 source tests passed, including incomplete journals, corrupt copies,
+* 117 source tests passed, including incomplete journals, corrupt copies,
   unavailable storage, network failures and 500 synthetic title claims.
 * 128 ARM64-compatible native binaries passed dependency checks.
 * App and disk image passed Developer ID signature checks. A copy from
   the mounted image passed the native interface and worker tests.
-* Sidebar and season-grid clicks passed at widths 970 and 1230.
+* The packaged worker retrieved Parks and Recreation season 6 from
+  TVmaze, grouped both London parts and returned distinct summaries.
+  OpenSubtitles comparisons used simulated listings for London,
+  London Part 1 and London Part 2. No live account was tested.
+* Sidebar, season grid, Episode Guide and subtitle comparison clicks
+  passed at widths 970 and 1230.
   Settings opened. Draft persistence, invalidation, queue failures and
   exclusion of free-form log data from diagnostics passed.
 * Synthetic MKV scan, timed evidence, duplicates, numbering, subtitles,
@@ -14,7 +19,7 @@ Verification on the M1 build Mac
 * Disposable Keychain check and Sparkle probe passed. Whisper small
   on Metal found 82 matching phrases in generated speech.
 * The bundle audit caught the missing AVKit dependency in 3.6.0.
-  The 3.6.1 test opened an MKV preview through the Play button, verified
+  The playback test opened an MKV preview through the Play button, verified
   the playback clock advanced, sought to the match, closed and reopened
   the player, switched rows and checked missing-file error handling.
 

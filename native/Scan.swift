@@ -9,7 +9,7 @@ struct ScanView: View {
     GeometryReader { proxy in
       HStack(spacing: 0) {
         VStack(spacing: 0) {
-          if s.job.folder.isEmpty { DropZone() } else { FileBrowser() }
+          ScanWorkspace()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Color(nsColor: .textBackgroundColor))
           .overlay {

@@ -130,9 +130,55 @@ def maze_season(show, season):
         raise ValueError("TVmaze series mismatch")
     return em.validate_metadata(dict(show=series["name"], year=(series.get("premiered") or "")[:4],
         maze_id=show, season=season, attribution="TVmaze CC BY-SA", episodes=[
-            dict(episode=e["number"],title=e["name"],runtime=e.get("runtime"),
+            dict(episode=e["number"],title=e["name"],runtime=e.get("runtime"),air_date=e.get("airdate"),
                  overview=re.sub("<[^>]+>", "", e.get("summary") or ""))
             for e in em.request(base+"/episodes") if e["season"]==season and type(e["number"]) is int]))
+
+
+def season_folder(show, season, maze):
+    return CACHE / (f"tmdb-maze-{show}" if maze else f"tmdb-{show}") / f"season-{season:02d}"
+
+
+def guide(q, gui):
+    import season_guide
+    show, season, maze = int(q["showID"]), int(q["season"]), bool(q.get("maze"))
+    if show<1 or not 0<=season<=999:
+        raise ValueError("Choose a series and a valid season.")
+    folder = season_folder(show,season,maze)
+    path = folder/"season.json"
+    provider = "maze_id" if maze else "tmdb_id"
+    meta = em.validate_metadata(em.json_read(path)) if path.exists() else None
+    if meta and (meta.get(provider),meta["season"])!=(show,season):
+        raise ValueError("Cached show or season mismatch.")
+    if q["op"]=="listings":
+        if maze or not meta:
+            raise ValueError("Load the TMDB guide first.")
+        gui.load_api_keys(gui.native_keychain())
+        return season_guide.listings(season_guide.describe(meta,folder/"refs-en"),q["episode"])
+    warning=""
+    old = meta and any("air_date" not in e for e in meta["episodes"])
+    if not meta or q.get("refresh") or old:
+        try:
+            if not maze:
+                gui.load_api_keys(gui.native_keychain())
+            fetched = maze_season(show,season) if maze else em.tmdb_season(show,season)
+            # Protect existing subtitle-to-episode mappings if providers reorder a season.
+            if meta:
+                def keys(m):
+                    return {e["episode"]:e.get("tmdb_episode_id") or e["title"] for e in m["episodes"]}
+                if not keys(meta).items() <= keys(fetched).items():
+                    raise ValueError("Provider episode order changed.")
+            folder.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=folder) as temporary:
+                staged = Path(temporary)/"season.json"
+                em.json_write(staged,fetched)
+                os.replace(staged,path)
+            meta=fetched
+        except Exception as exc:
+            if not meta:
+                raise ValueError("Could not load this season. Check the season number, network and provider settings.") from exc
+            warning="Showing saved details. The provider was unavailable or its episode order changed."
+    return dict(metadata=season_guide.describe(meta,folder/"refs-en"),warning=warning)
 
 
 def scan(q):
@@ -147,7 +193,7 @@ def scan(q):
     maze = bool(q.get("maze"))
     if maze and (q.get("variants") or q.get("importOld")):
         raise ValueError("TVmaze requires local subtitles. Disable online downloads and legacy import.")
-    cache = CACHE / (f"tmdb-maze-{show}" if maze else f"tmdb-{show}") / f"season-{season:02d}"
+    cache = season_folder(show, season, maze)
     refs = cache/"refs-en"
     refs.mkdir(parents=True, exist_ok=True)
     metadata = cache/"season.json"
@@ -234,6 +280,8 @@ def access(q):
 def command(q):
     import episode_matcher_gui as gui
     op = q["op"]
+    if op in {"season","listings"}:
+        return guide(q,gui)
     if op in {"inventory","refreshServer"}:
         import media_servers
         return media_servers.command(q,gui.native_keychain())

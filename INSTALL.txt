@@ -6,7 +6,9 @@ EPISODE MATCHER — Apple Silicon Mac
 3. In Settings, add your TMDB read token (or API key) and OpenSubtitles API key.
    If your old CLI login was saved in Keychain, leave username/password blank.
 4. In Set Up Scan, drop a season folder or choose individual videos.
-   Check the files to include. Find the series, set the season and click Scan Season.
+   Choose the series and season. Episode Guide shows the episodes before scanning.
+   Select Compare OpenSubtitles on a TMDB episode to inspect release labels.
+   Return to Videos, check which files to include and click Scan Season.
 5. In Review Matches, use To Review to inspect uncertain files.
    Choose an episode and verify it, or skip the file. Click Preview Renames
    to check the exact destination paths before confirming changes.

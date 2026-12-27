@@ -157,16 +157,20 @@ def cmd_search(a):
     print(ATTRIBUTION)
 
 
-def cmd_metadata(a):
-    show = tmdb(f"/tv/{a.show_id}", language="en-US")
-    season = tmdb(f"/tv/{a.show_id}/season/{a.season}", language="en-US")
+def tmdb_season(show_id, season_number):
+    show = tmdb(f"/tv/{show_id}", language="en-US")
+    season = tmdb(f"/tv/{show_id}/season/{season_number}", language="en-US")
     data = {"poster": show.get("poster_path"), "show": show["name"], "year": str(show.get("first_air_date") or "")[:4],
-            "tmdb_id": a.show_id, "season": a.season, "attribution": ATTRIBUTION,
+            "tmdb_id": show_id, "season": season_number, "attribution": ATTRIBUTION,
             "episodes": [{"episode": e["episode_number"], "title": e["name"],
-                          "overview": e.get("overview"), "still": e.get("still_path"),
+                          "air_date": e.get("air_date"), "overview": e.get("overview"), "still": e.get("still_path"),
                           "runtime": e.get("runtime"), "tmdb_episode_id": e["id"]}
                          for e in season["episodes"]]}
-    validate_metadata(data)
+    return validate_metadata(data)
+
+
+def cmd_metadata(a):
+    data = tmdb_season(a.show_id, a.season)
     json_write(a.out, data)
     print(f"Saved {len(data['episodes'])} episodes: {a.out}\n{ATTRIBUTION}")
 

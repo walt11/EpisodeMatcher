@@ -34,9 +34,10 @@ extension EpisodeMatcher {
       let root = window.contentView
     else { throw RunError("Missing workspace window") }
     window.makeKeyAndOrderFront(nil)
-    func click(_ name: String, edge: Bool) async throws {
+    func click(_ name: String, edge: Bool, sheet: NSWindow? = nil) async throws {
+      let window = sheet ?? window
       try await Task.sleep(for: .milliseconds(350))
-      guard let row = find(name, in: root), !row.bounds.isEmpty else {
+      guard let row = find(name, in: sheet?.contentView ?? root), !row.bounds.isEmpty else {
         throw RunError("Missing sidebar row " + name)
       }
       let location = row.convert(
@@ -89,12 +90,45 @@ extension EpisodeMatcher {
     }
     s.focus = 2
     print("Preview playback, match seek, close, reopen, row change and missing file passed")
+    s.clearSource()
+    s.job.title = "Coastal Stories"
+    s.job.season = 6
+    let parts: [JSON] = (1...2).map { (part:Int) -> JSON in
+      [
+        "code": "S06E0" + String(part), "title": "London (Part " + String(part) + ")",
+        "air_date": "2025-09-26", "runtime": 22, "part": part, "episode": part, "related": [1, 2],
+        "overview": part == 1
+          ? "The crew reaches London to track down the missing radio operator."
+          : "A new clue takes the team to the river for the final stage of their search.",
+      ]
+    }
+    s.guideFixture = ["metadata": ["episodes": parts]]
+    let entries: [JSON] = (0...2).map { (i:Int) -> JSON in
+      let name = i == 0 ? "London" : "London Part " + String(i)
+      return [
+        "id": 100 + i, "episode": String(max(1, i)), "title": name,
+        "part": i == 0 ? "Part unspecified" : "Part " + String(i), "file": name + ".srt",
+        "release": "Coastal Stories",
+      ]
+    }
+    s.listingFixture = ["entries": entries]
     let original = window.frame
     defer { window.setFrame(original, display: true) }
     for width in [970, 1230] {
       window.setContentSize(NSSize(width: width, height: 650))
       for page in Page.allCases {
         try await click(page.rawValue, edge: width == 1230)
+        if page == .scan {
+          try await Task.sleep(for: .milliseconds(500))
+          guard find("Compare-S06E02", in: root) != nil else {
+            throw RunError("Season details did not load")
+          }
+          if width == 970 { try await capture("Guide") }
+          try await click("Compare-S06E01", edge: false)
+          guard let sheet = window.attachedSheet else { throw RunError("No comparison sheet") }
+          try await click("CloseComparison", edge: false, sheet: sheet)
+          print("Season guide and subtitle comparison passed")
+        }
         if page == .review {
           try await click("Grid", edge: false)
           try await Task.sleep(for: .milliseconds(250))

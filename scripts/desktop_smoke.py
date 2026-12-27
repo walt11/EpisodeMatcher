@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as temp:
     cache=home/"Library/Application Support/Episode Matcher/work/automatic/tmdb-9876/season-02"
     cache.mkdir(parents=True)
     meta=dict(show="Synthetic",year="2025",season=2,tmdb_id=9876,
-              episodes=[dict(episode=i,title=f"Part {i}",runtime=7) for i in (1,2)])
+              episodes=[dict(episode=i,title=f"Part {i}",runtime=7,air_date="2025-01-03",overview=f"Test summary {i}") for i in (1,2)])
     (cache/"season.json").write_text(json.dumps(meta))
     refs=home/"references"
     refs.mkdir()
@@ -37,6 +37,11 @@ with tempfile.TemporaryDirectory() as temp:
                         "-i",ref,"-c:v","ffv1","-c:s","srt",media/f"title{3-n}.mkv"],check=True)
     sub=media/"title1.en.srt"
     sub.write_text("keep me")
+    guide=run("season",showID=9876,season=2)["metadata"]
+    assert guide["episodes"][0]["code"]=="S02E01"
+    assert guide["episodes"][1]["overview"]=="Test summary 2"
+    assert guide["episodes"][1]["air_date"]=="2025-01-03"
+    assert not (cache/"runs").exists()
     args=dict(folder=str(media),files=[],recursive=True)
     assert len(run("watch",**args)["files"])==2
     run("volume",**args)
@@ -44,6 +49,7 @@ with tempfile.TemporaryDirectory() as temp:
     rows=result["plan"]["rows"]
     assert [row["candidates"][0]["episode"] for row in rows]==[2,1],rows
     assert rows[0]["evidence"]["seconds"]==65
+    assert run("season",showID=9876,season=2)["metadata"]["episodes"][0]["subtitles"][0]["end"]==280
     assert all(r["status"]=="high" for r in rows)
     assert run("history")["history"][0]["path"]==result["path"]
     assert run("open",plan=result["path"])["plan"]==result["plan"]

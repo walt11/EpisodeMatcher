@@ -78,6 +78,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   @Published var quickLook: URL?
   var operationCounts = [String: Int](), failureCounts = [String: Int]()
   @Published var job = Job()
+  var guideFixture = JSON(), listingFixture = JSON()
   @Published var inventory = [MediaFile]()
   @Published var included = Set<String>()
   @Published var indexing = false
@@ -149,7 +150,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   var missing: [Int] { episodes.map { $0.int("episode") }.filter { !assigned.values.contains($0) } }
   var scoreCount: Int { rows.filter { $0.text("status") == "high" }.count }
   var isScan: Bool { busy == "scan" }
-  var canCancel: Bool { ["scan", "download", "search"].contains(busy) }
+  var canCancel: Bool { ["scan", "download", "search", "season", "listings"].contains(busy) }
   func save(_ jobs: [Job], _ key: String) {
     guard !testing else { return }
     do { UserDefaults.standard.set(try JSONEncoder().encode(jobs), forKey: key) } catch {
@@ -260,7 +261,9 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     if !silent {
       note(
         [
-          "scan": "Scanning season…", "search": "Finding series…", "apply": "Updating filenames…",
+          "scan": "Scanning season…", "season": "Loading season details…",
+          "listings": "Searching OpenSubtitles…", "search": "Finding series…",
+          "apply": "Updating filenames…",
           "preview": "Checking files…", "download": "Preparing download…",
           "volume": "Testing folders…", "save": "Verifying credentials…",
         ][op] ?? "Working…")

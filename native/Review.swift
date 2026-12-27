@@ -386,6 +386,12 @@ struct Inspector: View {
                 ? "Suggested episode" : "Your selection"
           ).font(.callout).foregroundStyle(.secondary)
           Text(ep.text("title")).font(.title3.bold())
+          if !ep.text("air_date").isEmpty || ep.int("runtime") > 0 {
+            Text(
+              [ep.text("air_date"), ep.int("runtime") > 0 ? "\(ep.int("runtime")) min" : ""].filter
+              { !$0.isEmpty }.joined(separator: " · ")
+            ).font(.callout).foregroundStyle(.secondary)
+          }
           if !ep.text("overview").isEmpty { Text(ep.text("overview")).foregroundStyle(.secondary) }
           Label(row.text("reason"), systemImage: "info.circle").fixedSize(
             horizontal: false, vertical: true)

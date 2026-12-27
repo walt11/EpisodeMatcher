@@ -22,6 +22,14 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 6. In **Review Matches**, select **To Review** to focus on uncertain files. Compare the suggested episode, competing matches and dialogue. Click **Play at** to preview the matching section. Drag the time slider to generate a new 45-second preview, or choose **Open Original** for full playback.
 7. Choose an episode and click **Verify & Include** only after checking it, or choose **Skip File**. Unresolved videos stay excluded. Resolve any duplicate assignments. Use **Naming** for Plex or Jellyfin filenames and optional sidecars. **Preview Renames** shows the exact paths before confirmation.
 
+### Distinguish split and combined episodes
+
+In **Set Up Scan**, choose a series and season to open **Episode Guide**. You can do this without adding videos. Filter by episode code, air date, title or words from a synopsis. The guide shows the provider’s numbering, air dates, runtimes, summaries and available TMDB stills. Related titles such as \`London (1)\` and \`London (2)\` are marked together. Switch back to **Videos** to check your file selection.
+
+For a TMDB season, choose **Compare OpenSubtitles** beside an episode. The app searches the top English listings by episode number, related numbers and shared title using your OpenSubtitles application key. The comparison shows the provider's episode number, release name, filename and file ID. Filter by part label to separate individual parts, possible combined releases and ambiguous results. Viewing listings does not request download links or select files for scanning. TVmaze remains available with local references only.
+
+An unqualified title such as \`London\` is ambiguous. A name containing \`S06E01E02\` suggests a combined episode. Check the file against the synopsis and dialogue before including it. For cached subtitles, **Last cue** shows the latest timed subtitle ending, which can help distinguish a single part from a combined broadcast. Neither the cue time nor the provider's runtime proves the cut. The app does not split video files or change episode numbers based on these hints.
+
 ### Keyboard shortcuts
 
 | Action | Shortcut |
