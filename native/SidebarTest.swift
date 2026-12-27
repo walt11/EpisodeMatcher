@@ -46,11 +46,21 @@ extension EpisodeMatcher {
       window.setContentSize(NSSize(width: width, height: 650))
       for page in Page.allCases {
         try await click(page.rawValue, edge: width == 1230)
+        if page == .review {
+          try await click("Grid", edge: false)
+          try await Task.sleep(for: .milliseconds(250))
+          guard find("Evidence", in: root) != nil else {
+            throw RunError("Season grid did not open")
+          }
+          try await capture("SeasonGrid")
+          try await click("Evidence", edge: false)
+        }
+        if page == .dashboard { try await capture("Overview") }
         guard s.page == page else {
           throw RunError("Click failed for " + page.rawValue + " from " + s.page.rawValue)
         }
       }
-      print("All six sidebar destinations passed at width", width)
+      print("All sidebar destinations passed at width", width)
     }
     s.settingsTab = 2
     try await click("Settings", edge: false)
@@ -58,7 +68,71 @@ extension EpisodeMatcher {
       let settings = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.canBecomeKey }
       )
     else { throw RunError("Settings did not open") }
+    for tab in [2, 3, 4, 0] {
+      s.settingsTab = tab
+      try await Task.sleep(for: .milliseconds(250))
+      guard settings.isVisible else { throw RunError("Settings closed during tab switching") }
+    }
     settings.close()
     print("Sidebar Settings passed")
+  }
+}
+
+extension EpisodeMatcher {
+  @MainActor func testPersistence(_ s: Store, folder: URL) throws {
+    let store = Store()
+    let file = folder.appendingPathComponent("drafts.json")
+    let key = folder.appendingPathComponent("Title_02.mkv").path
+    store.testReviewsURL = file
+    store.fresh.insert(key)
+    store.display(["path": key, "plan": s.plan])
+    store.omit(1)
+    store.select(store.rows[1], number: 2, confirmed: true)
+    let restored = Store()
+    restored.testReviewsURL = file
+    restored.restoreReviews()
+    restored.display(["path": key, "plan": s.plan])
+    guard restored.skipped.contains(1), restored.verified["2"] == 2 else {
+      throw RunError("Draft restart failed")
+    }
+    var changed = s.plan
+    changed["reference_count"] = 0
+    restored.display(["path": key, "plan": changed])
+    guard restored.verified.isEmpty else {
+      throw RunError("Draft restored against changed results")
+    }
+    restored.note("PRIVATE_SENTINEL")
+    restored.query = "PRIVATE_SENTINEL"
+    let data = try JSONSerialization.data(withJSONObject: restored.diagnostics)
+    guard !String(decoding: data, as: UTF8.self).contains("PRIVATE_SENTINEL") else {
+      throw RunError("Diagnostic disclosure")
+    }
+    var old = Job()
+    old.title = "Legacy queue"
+    let encoded = try JSONEncoder().encode(old)
+    let migrated = try JSONDecoder().decode(Job.self, from: encoded)
+    guard migrated.id == old.id, migrated.attempts == nil else {
+      throw RunError("Queue upgrade failed")
+    }
+    print("Persistent review, invalidation, legacy queue and diagnostics passed")
+  }
+
+  @MainActor func testQueue(_ temp: URL) async throws {
+    let store = Store()
+    var job = Job()
+    job.showID = 1
+    job.folder = temp.appendingPathComponent("unavailable").path
+    var other = job
+    other.id = UUID()
+    store.jobs = [job, other]
+    store.runQueue()
+    for _ in 0..<200 {
+      if !store.running { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    guard store.jobs.count == 2,
+      store.jobs.allSatisfy({ $0.failure != nil && $0.retryAfter != nil })
+    else { throw RunError("Failed job blocked subsequent job") }
+    print("Independent queue failures and volume retries passed")
   }
 }

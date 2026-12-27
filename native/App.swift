@@ -20,6 +20,8 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
 @main struct EpisodeMatcher: App {
   @NSApplicationDelegateAdaptor(Lifecycle.self) var delegate
   @StateObject var store = Store()
+  @AppStorage("menu") var menu = false
+  @AppStorage("primaryKey") var primaryKey = "r"
   var body: some Scene {
     Window("Episode Matcher", id: "main") {
       Workspace().environmentObject(store).onAppear {
@@ -59,7 +61,9 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
           Button("Scan History") { store.page = .history }.keyboardShortcut("y")
         }
         CommandMenu("Scan") {
-          Button("Scan Season") { store.add("scan") }.keyboardShortcut("r").disabled(
+          Button("Scan Season") { store.add("scan") }.keyboardShortcut(
+            KeyEquivalent(primaryKey.first ?? "r")
+          ).disabled(
             store.active || !store.ready || store.page != .scan)
           Button(store.paused ? "Resume" : "Pause") { store.pause() }.keyboardShortcut("p")
             .disabled(!store.isScan)
@@ -75,6 +79,11 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
         }
       }
     Settings { Preferences().environmentObject(store) }
+    MenuBarExtra(isInserted: $menu) {
+      MenuStatus().environmentObject(store)
+    } label: {
+      Image(systemName: store.isScan ? "waveform" : "film.stack")
+    }
   }
   @MainActor func capture(_ name: String) async throws {
     try await Task.sleep(for: .milliseconds(250))
@@ -185,7 +194,9 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
       guard s.verified["2"] == 2, s.skipped.contains(1), s.assigned["1"] == nil else {
         throw RunError("Lost draft")
       }
+      try testPersistence(s, folder: temp)
       try await testSidebar(s)
+      try await testQueue(temp)
       try FileManager.default.removeItem(at: temp)
       print("Native interface and worker passed")
       exit(0)

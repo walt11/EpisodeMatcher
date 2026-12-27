@@ -8,12 +8,14 @@ import sys
 import tempfile
 
 worker=Path(sys.argv[1]).resolve()
+# Supply an older signed worker to exercise an upgrade using disposable data.
+previous=Path(sys.argv[2]).resolve() if len(sys.argv)>2 else worker
 ffmpeg=worker.parents[1]/"Frameworks/media-tools/ffmpeg"
 with tempfile.TemporaryDirectory() as temp:
     home=Path(temp).resolve()
-    env={"HOME":str(home),"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HF_HUB_OFFLINE":"1"}
-    def run(op, **q):
-        result=subprocess.run([worker,"--desktop"],input=json.dumps(dict(op=op,**q)),text=True,
+    env={"HOME":str(home),"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HF_HUB_OFFLINE":"1","EM_PROBES":"2"}
+    def run(op, binary=worker, **q):
+        result=subprocess.run([binary,"--desktop"],input=json.dumps(dict(op=op,**q)),text=True,
                               env=env,stdout=subprocess.PIPE,timeout=90)
         event=json.loads(result.stdout.splitlines()[-1])
         assert result.returncode==0,event
@@ -38,19 +40,42 @@ with tempfile.TemporaryDirectory() as temp:
     args=dict(folder=str(media),files=[],recursive=True)
     assert len(run("watch",**args)["files"])==2
     run("volume",**args)
-    result=run("scan",**args,refs=str(refs),variants=0,model="small",audio="off",device="auto",showID=9876,season=2)
+    result=run("scan",binary=previous,**args,refs=str(refs),variants=0,model="small",audio="off",device="auto",showID=9876,season=2)
     rows=result["plan"]["rows"]
     assert [row["candidates"][0]["episode"] for row in rows]==[2,1],rows
     assert rows[0]["evidence"]["seconds"]==65
     assert all(r["status"]=="high" for r in rows)
     assert run("history")["history"][0]["path"]==result["path"]
     assert run("open",plan=result["path"])["plan"]==result["plan"]
+    if previous==worker:
+        assert all(r["confidence"]=="High confidence" for r in rows)
+    absolute=run("preview",plan=result["path"],selection={"1":2},dvd="+24",pattern="{code} - {title}")
+    assert Path(absolute["actions"][0]["destination"]).name=="026 - Part 2.mkv"
     q=dict(plan=result["path"],selection={"1":2},sidecars=True,dvd="2,1",pattern="{code} {title}")
     preview=run("preview",**q)
     assert len(preview["actions"])==2
-    applied=run("apply",digest=preview["digest"],**q)
+    if previous!=worker:
+        preview=run("preview",binary=previous,**q)
+    applied=run("apply",binary=previous,digest=preview["digest"],**q)
     assert (media/"S02E01 Part 2.en.srt").read_text()=="keep me" and (media/"title2.mkv").is_file()
     undo=dict(plan=result["path"],undo=applied["journal"])
     run("apply",digest=run("preview",**undo)["digest"],**undo)
     assert sub.read_text()=="keep me" and (media/"title1.mkv").is_file()
+    if previous!=worker:
+        print("Prior build plan and undo journal read successfully")
+    # Simulate loss of the last journal write after a successful move.
+    crash=run("apply",digest=run("preview",**q)["digest"],**q)
+    journal=Path(crash["journal"])
+    lines=journal.read_text().splitlines(keepends=True)
+    journal.write_text("".join(lines[:-1]))
+    assert str(journal) in run("history")["history"][0]["interrupted"]
+    recovery=dict(plan=result["path"],undo=str(journal),recover=True)
+    changes=run("preview",**recovery)
+    assert len(changes["actions"])==2
+    run("apply",digest=changes["digest"],**recovery)
+    assert sub.read_text()=="keep me" and (media/"title1.mkv").is_file()
+    (media/"title3.mkv").write_bytes((media/"title1.mkv").read_bytes())
+    repeated=run("scan",**args,refs=str(refs),variants=0,model="small",audio="off",device="auto",showID=9876,season=2)
+    duplicate=repeated["plan"]["rows"][2]
+    assert "Duplicate" in duplicate["reason"] and duplicate["status"]!="high"
     print("Native worker passed offline scan, evidence, volume, watch, history, naming, sidecar and undo checks.")

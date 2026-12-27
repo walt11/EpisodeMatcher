@@ -1,22 +1,25 @@
-Episode Matcher 3.1.1 • build 30101 • Apple Silicon • macOS 26+
-The native SwiftUI app launches a bundled Python worker. The original
-plan version remains readable. No system Python or Tk install is needed.
+Episode Matcher 3.6.0 • build 30600 • Apple Silicon • macOS 26+
 
 Verification on the M1 build Mac
-* 93 source tests passed, including conservative adaptive matching,
-  local reference import, checkpoint invalidation and safe undo.
-* 128 ARM64-compatible native binaries passed the dependency audit.
-* Developer ID signatures verified for the app and installer.
-* Relocated app launched from a copy made from the mounted disk image.
-* The native UI, Sparkle feed check and disposable Keychain test passed.
-* Synthetic MKV scan, timed evidence, history, sidecars, DVD order and
-  explicit rename followed by undo passed with isolated test data.
-* Whisper small on Metal found 82 matching phrases in generated speech.
-* Native tests covered individual videos, folder selection, exclusions,
-  uncertain matches, duplicate assignments and review drafts.
-* Clicked all six sidebar destinations at widths 970 and 1230, including
-  clicks near the edge of each row. Verified Settings opens.
+* 109 source tests passed, including incomplete journals, corrupt copies,
+  unavailable storage, network failures and 500 synthetic title claims.
+* 128 ARM64-compatible native binaries passed dependency checks.
+* App and disk image passed Developer ID signature checks. A copy from
+  the mounted image passed the native interface and worker tests.
+* Sidebar and season-grid clicks passed at widths 970 and 1230.
+  Settings opened. Draft persistence, invalidation, queue failures and
+  exclusion of free-form log data from diagnostics passed.
+* Synthetic MKV scan, timed evidence, duplicates, numbering, subtitles,
+  undo and simulated loss of the final journal entry passed.
+* The new worker read a plan and reversed a rename made with the
+  previous 3.1.1 worker. No real media was changed.
+* The cross-volume test transferred and restored a sample video and
+  subtitle between a local folder and a temporary HFS+ RAM disk.
+* TVmaze search, disposable Keychain check and Sparkle probe passed.
+  Whisper small on Metal found 82 matching phrases in generated speech.
 
-Still to verify with user data
-Live TMDB and OpenSubtitles account access, real disc and NAS workflows,
-and an actual upgrade from an older installation on a separate Mac.
+Remaining integration coverage
+* Plex and Jellyfin used simulated HTTP responses. Real servers, NAS
+  disconnects, live ripping and account-specific quotas remain untested.
+* Battery and overnight scheduling, full keyboard and VoiceOver coverage,
+  every control and a full Sparkle upgrade on another Mac remain untested.

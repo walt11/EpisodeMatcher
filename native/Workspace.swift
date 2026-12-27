@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 struct Workspace: View {
@@ -11,6 +12,7 @@ struct Workspace: View {
         VStack(spacing: 0) {
           VStack(alignment: .leading, spacing: 3) {
             heading("Workspace")
+            item(.dashboard)
             item(.scan)
             item(.review, s.rows.count)
             item(.queue, s.jobs.count)
@@ -56,6 +58,7 @@ struct Workspace: View {
       VStack(spacing: 0) {
         Group {
           switch s.page {
+          case .dashboard: Dashboard()
           case .scan: ScanView()
           case .review: ReviewView().id(s.planPath)
           case .queue: QueueView()
@@ -103,7 +106,9 @@ struct Workspace: View {
         }
       }
 
-      .onChange(of: s.page) { _, page in if page == .history && !s.active { s.refreshHistory() } }
+      .onChange(of: s.page) { _, page in
+        if (page == .history || page == .dashboard) && !s.active { s.refreshHistory() }
+      }
       .onChange(of: s.busy) { old, new in
         if new.isEmpty && s.page == .history
           && ["scan", "watch", "search", "download"].contains(old)
@@ -111,6 +116,9 @@ struct Workspace: View {
           s.refreshHistory()
         }
       }
+      .quickLookPreview($s.quickLook)
+      .sheet(isPresented: $s.welcome) { Welcome() }
+      .sheet(isPresented: $s.recoveryOpen) { RecoveryCenter() }
       .sheet(isPresented: $s.confirm) { Confirmation() }
       .sheet(isPresented: $s.optionsOpen) { ScanOptions() }
       .alert("Start a new scan?", isPresented: $s.confirmReset) {
@@ -166,6 +174,7 @@ struct Workspace: View {
   }
   var subtitle: String {
     switch s.page {
+    case .dashboard: return "Scans and storage"
     case .scan:
       return s.job.folder.isEmpty
         ? "One season at a time" : "\(s.included.count) of \(s.inventory.count) videos selected"

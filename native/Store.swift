@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import SwiftUI
 import UserNotifications
 
@@ -18,15 +19,23 @@ struct Job: Codable, Identifiable {
   var recursive = true, importOld = false
   var device = "auto", model = "small", audio = "auto"
   var files = [String]()
+  var maze: Bool?
+  var originWatch: UUID?
+  var failure: String?
+  var attempts: Int?
+  var retryAfter: Date?
   var observed = [String: String]()
   var request: JSON {
     var result =
       (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? JSON) ?? [:]
-    result.removeValue(forKey: "observed")
+    for key in ["observed", "originWatch", "failure", "attempts", "retryAfter"] {
+      result.removeValue(forKey: key)
+    }
     return result
   }
 }
 enum Page: String, CaseIterable {
+  case dashboard = "Overview"
   case scan = "Set Up Scan"
   case review = "Review Matches"
   case queue = "Scan Queue"
@@ -35,6 +44,7 @@ enum Page: String, CaseIterable {
   case log = "Activity"
   var icon: String {
     switch self {
+    case .dashboard: "rectangle.grid.2x2"
     case .scan: "plus.rectangle.on.folder"
     case .review: "list.bullet.rectangle"
     case .queue: "square.stack.3d.up"
@@ -61,6 +71,12 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
 
 @MainActor final class Store: ObservableObject {
   @Published var page: Page = .scan
+  @Published var welcome = false
+  @Published var volumeState = [String: String]()
+  @Published var lookupStatus = "Not checked"
+  @Published var scanStart: Date?
+  @Published var quickLook: URL?
+  var operationCounts = [String: Int](), failureCounts = [String: Int]()
   @Published var job = Job()
   @Published var inventory = [MediaFile]()
   @Published var included = Set<String>()
@@ -73,6 +89,11 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   @Published var completed = [FinishedScan]()
   @Published var skipped = Set<Int>()
   @Published var settingsTab = 0
+  @Published var transfer = false
+  @Published var recoveryOpen = false
+  var planSignature = ""
+  var testReviewsURL: URL?
+  var testing: Bool { CommandLine.arguments.contains("--native-test") }
   var drafts = [String: ReviewDraft]()
   var indexTask: Task<Void, Never>?
   var indexID = UUID()
@@ -108,6 +129,17 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   @Published var updateReady = false
   @Published var quota = UserDefaults.standard.string(forKey: "quota") ?? "No downloads yet"
   private var process: Process?, cancelling = false, started = false, watching = false
+  @Published var favorites = UserDefaults.standard.stringArray(forKey: "savedFolders") ?? [] {
+    didSet { if !testing { UserDefaults.standard.set(favorites, forKey: "savedFolders") } }
+  }
+  @Published var dismissedJournals = Set(UserDefaults.standard.stringArray(forKey: "handled") ?? [])
+  {
+    didSet {
+      if !testing { UserDefaults.standard.set(Array(dismissedJournals), forKey: "handled") }
+    }
+  }
+  var powerPaused = false
+  var stableSince = [UUID: [String: Date]]()
   private var seen = [UUID: [String: String]]()
   var active: Bool { !busy.isEmpty }
   var meta: JSON { plan.obj("metadata") }
@@ -119,11 +151,18 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   var isScan: Bool { busy == "scan" }
   var canCancel: Bool { ["scan", "download", "search"].contains(busy) }
   func save(_ jobs: [Job], _ key: String) {
-    UserDefaults.standard.set(try? JSONEncoder().encode(jobs), forKey: key)
+    guard !testing else { return }
+    do { UserDefaults.standard.set(try JSONEncoder().encode(jobs), forKey: key) } catch {
+      self.error = "Could not save " + key
+    }
   }
   func load(_ key: String) -> [Job] {
     guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
-    return (try? JSONDecoder().decode([Job].self, from: data)) ?? []
+    do { return try JSONDecoder().decode([Job].self, from: data) } catch {
+      UserDefaults.standard.set(data, forKey: key + ".backup")
+      self.error = "Could not load " + key + ". A backup was preserved."
+      return []
+    }
   }
   func start() {
     guard !started else { return }
@@ -136,6 +175,9 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     {
       return
     }
+    restoreReviews()
+    welcome =
+      !UserDefaults.standard.bool(forKey: "introduced") && fresh.isEmpty && load("queue").isEmpty
     jobs = load("queue")
     watches = load("watches")
     pattern = UserDefaults.standard.string(forKey: "pattern") ?? defaultPattern
@@ -144,8 +186,24 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
       status = "Previous queue restored. Resume when ready."
     }
     Task {
+      if !active, let result = try? await call("history", silent: true) {
+        history = result.list("history")
+        if unfinished.contains(where: { !dismissedJournals.contains($0.1) }) {
+          welcome = false
+          recoveryOpen = true
+        }
+      }
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(30))
+        for _ in 0..<6 {
+          try? await Task.sleep(for: .seconds(5))
+          automationTick()
+        }
+        if !testing && batteryHold { continue }
+        if !active && !running && !confirm
+          && jobs.contains(where: { ($0.retryAfter ?? .distantFuture) <= Date() })
+        {
+          runQueue(background: true, retriesOnly: true)
+        }
         await pollWatches()
       }
     }
@@ -169,6 +227,9 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   // A separate process isolates media decoding and Whisper from the UI.
   func call(_ op: String, _ payload: JSON = [:], silent: Bool = false) async throws -> JSON {
     guard !active else { throw RunError("Wait for the current task to finish.") }
+    operationCounts[op, default: 0] += 1
+    var success = false
+    defer { if !success { failureCounts[op, default: 0] += 1 } }
     var q = payload
     q["op"] = op
     let bytes = try JSONSerialization.data(withJSONObject: q)
@@ -177,9 +238,20 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     let output = Pipe()
     p.executableURL = worker
     p.arguments = ["--desktop"]
+    var env = ProcessInfo.processInfo.environment
+    env["EM_DESKTOP"] = "1"
+    env["EM_THREADS"] = String(max(1, UserDefaults.standard.object(forKey: "threads") as? Int ?? 4))
+    env["EM_PROBES"] = String(UserDefaults.standard.object(forKey: "probes") as? Int ?? 2)
+    p.environment = env
+    let activity =
+      op == "scan" && UserDefaults.standard.bool(forKey: "awake")
+      ? ProcessInfo.processInfo.beginActivity(
+        options: .idleSystemSleepDisabled, reason: "Scanning videos") : nil
+    defer { if let activity { ProcessInfo.processInfo.endActivity(activity) } }
     p.standardInput = input
     p.standardOutput = output
     p.standardError = FileHandle.nullDevice
+    if op == "scan" { scanStart = Date() }
     busy = op
     EMBusy(1)
     process = p
@@ -234,6 +306,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     }
     if let problem = message["error"] as? String { throw RunError(problem) }
     if !silent { note("Ready") }
+    success = true
     return message.obj("result")
   }
   func perform(_ op: String, _ q: JSON = [:], then: @escaping (JSON) -> Void) {
@@ -252,6 +325,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   func pause() {
     guard isScan else { return }
     signal(paused ? SIGCONT : SIGSTOP)
+    powerPaused = false
     paused.toggle()
     note(paused ? "Scan paused" : "Resuming scan…")
   }
@@ -270,8 +344,9 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     job.showID = 0
     Task {
       do {
-        let found = try await call("search", ["query": term])
+        let found = try await call("search", ["query": term, "maze": job.maze == true])
         guard query.trimmingCharacters(in: .whitespacesAndNewlines) == term else { return }
+        lookupStatus = (job.maze == true ? "TVmaze" : "TMDB") + " available"
         shows = found.list("shows")
         if shows.count == 1 {
           choose(shows[0])
@@ -280,6 +355,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
         }
       } catch {
         if !cancelling {
+          lookupStatus = "Lookup failed"
           searchIssue = error.localizedDescription
           note(searchIssue)
         }
@@ -287,6 +363,11 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     }
   }
   func choose(_ show: JSON) {
+    job.maze = show["maze"] as? Bool
+    if job.maze == true {
+      job.variants = 0
+      job.importOld = false
+    }
     job.showID = show.int("id")
     job.title = show.text("name")
     job.poster = show.text("poster_path")
@@ -335,6 +416,8 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     if fresh.contains(planPath) && !historical { drafts[planPath] = ReviewDraft(store: self) }
     plan = result.obj("plan")
     planPath = result.text("path")
+    planSignature = Self.signature(plan)
+    transfer = false
     historical = history
     skipped = []
     verified = [:]
@@ -352,37 +435,110 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     pattern = UserDefaults.standard.string(forKey: "pattern") ?? defaultPattern
     if !history, let draft = drafts[planPath] { draft.restore(self) }
     page = .review
+    persistReview()
   }
-  func runQueue(background: Bool = false) {
+  func runQueue(background: Bool = false, retriesOnly: Bool = false) {
     guard !active, !running, !jobs.isEmpty else { return }
+    if !testing && batteryHold {
+      if !background {
+        info = "Waiting for external power. The queue will resume when connected."
+        for i in jobs.indices { jobs[i].retryAfter = Date() }
+      }
+      return
+    }
     running = true
     if !background { page = .queue }
     Task {
       defer { running = false }
-      while running, let current = jobs.first {
+      var tried = Set<UUID>()
+      while running,
+        let i = jobs.firstIndex(where: {
+          !tried.contains($0.id) && (!retriesOnly || ($0.retryAfter ?? .distantFuture) <= Date())
+        })
+      {
+        let current = jobs[i]
+        tried.insert(current.id)
+        if i != 0 {
+          var reordered = jobs
+          reordered.insert(reordered.remove(at: i), at: 0)
+          jobs = reordered
+        }
         do {
           note("Scanning \(current.title) • Season \(current.season)")
-          let result = try await call("scan", current.request)
+          var request = current.request
+          if let override = UserDefaults.standard.string(forKey: "scanProcessor"),
+            ["mps", "cpu"].contains(override)
+          {
+            request["device"] = override
+          }
+          let result = try await call("scan", request)
           fresh.insert(result.text("path"))
           completed.insert(
             FinishedScan(
               job: current, path: result.text("path"), count: result.obj("plan").list("rows").count),
             at: 0)
-          jobs.removeFirst()
+          if let watch = current.originWatch,
+            let slot = watches.firstIndex(where: { $0.id == watch })
+          {
+            let done = result.obj("plan").list("rows").filter {
+              $0["inspected"] as? Bool == true
+            }
+            for row in done {
+              let path = row.text("source")
+              watches[slot].observed[path] = current.observed[path]
+            }
+          }
+          if current.originWatch != nil {
+            let failedPaths = result.obj("plan").list("rows").filter {
+              $0["inspected"] as? Bool != true
+            }.map { $0.text("source") }
+            if !failedPaths.isEmpty {
+              var failed = current
+              failed.id = UUID()
+              failed.files = failedPaths
+              failed.failure = "Incomplete inspection. Verify the rip, then run the queue again."
+              failed.retryAfter = nil
+              tried.insert(failed.id)
+              jobs.append(failed)
+            }
+          }
+          jobs.removeAll { $0.id == current.id }
+          saveReviews()
           if jobs.isEmpty && !background && page == .queue { display(result) }
           note("Completed \(current.title) • Season \(current.season) • Saved in History")
           notify("\(current.title) • Season \(current.season) ready to review")
           if jobs.isEmpty { break }
         } catch {
           note(error.localizedDescription)
-          if !cancelling { self.error = error.localizedDescription }
-          break
+          if cancelling {
+            if let index = jobs.firstIndex(where: { $0.id == current.id }) {
+              jobs[index].retryAfter = nil
+            }
+            break
+          }
+          if let slot = jobs.firstIndex(where: { $0.id == current.id }) {
+            var failed = current
+            failed.failure = error.localizedDescription
+            let count = (current.attempts ?? 0) + 1
+            failed.attempts = count
+            let offline =
+              !FileManager.default.fileExists(atPath: current.folder)
+              || (!current.output.isEmpty
+                && !FileManager.default.fileExists(atPath: current.output))
+            failed.retryAfter =
+              offline
+              ? Date().addingTimeInterval(60)
+              : count < 3 && Self.transient(error.localizedDescription)
+                ? Date().addingTimeInterval(Double(count * 60)) : nil
+            jobs[slot] = failed
+            notify(current.title + " needs attention in Scan Queue")
+          }
         }
       }
     }
   }
   func notify(_ message: String) {
-    guard UserDefaults.standard.bool(forKey: "notify") else { return }
+    guard !testing, UserDefaults.standard.bool(forKey: "notify") else { return }
     let content = UNMutableNotificationContent()
     content.title = "Episode Matcher"
     content.body = message
@@ -390,64 +546,112 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
       .init(identifier: UUID().uuidString, content: content, trigger: nil))
   }
   func pollWatches() async {
-    guard !watching, !active, !running, jobs.isEmpty, !confirm else { return }
+    guard !watching, !active, !running, jobs.allSatisfy({ $0.failure != nil }), !confirm else {
+      return
+    }
+    let defaults = UserDefaults.standard
+    if defaults.object(forKey: "waitForRip") as? Bool ?? true,
+      NSWorkspace.shared.runningApplications.contains(where: {
+        $0.localizedName?.lowercased().contains("makemkv") == true
+      })
+    {
+      seen.removeAll()
+      stableSince.removeAll()
+      return
+    }
     watching = true
     defer { watching = false }
     for watch in watches {
-      guard !active, !running, jobs.isEmpty else { return }
+      guard !active, !running, jobs.allSatisfy({ $0.failure != nil }) else { return }
       do {
         let result = try await call("watch", watch.request, silent: true)
         guard let i = watches.firstIndex(where: { $0.id == watch.id }),
           let files = result["files"] as? [String: String]
         else { continue }
+        volumeState[watch.folder] = "Connected"
+        let pending = Set(jobs.flatMap(\.files))
         let completed = Set(watch.observed.values)
+        let now = Date()
+        var stable = stableSince[watch.id] ?? [:]
+        for (path, value) in files where seen[watch.id]?[path] != value { stable[path] = now }
+        stableSince[watch.id] = stable.filter { files[$0.key] != nil }
+        let wait = Double(defaults.object(forKey: "settle") as? Int ?? 120)
         let ready = files.keys.filter {
-          files[$0] == seen[watch.id]?[$0] && !completed.contains(files[$0] ?? "")
+          now.timeIntervalSince(stable[$0] ?? now) >= wait && !pending.contains($0)
+            && files[$0] == seen[watch.id]?[$0] && !completed.contains(files[$0] ?? "")
         }
         seen[watch.id] = files
         guard !ready.isEmpty else { continue }
         var task = watch
         task.files = ready.sorted()
         task.id = UUID()
-        task.observed = [:]
+        task.originWatch = watches[i].id
+        task.observed = files.filter { ready.contains($0.key) }
+        task.retryAfter = Date()
         jobs.append(task)
-        for file in ready { watches[i].observed[file] = files[file] }
-        runQueue(background: true)
-      } catch { note("Watch unavailable: " + error.localizedDescription) }
+        runQueue(background: true, retriesOnly: true)
+      } catch {
+        seen[watch.id] = nil
+        stableSince[watch.id] = nil
+        volumeState[watch.folder] = "Unavailable"
+        note("Watch unavailable: " + error.localizedDescription)
+      }
     }
   }
   func refreshHistory() {
     perform("history") { self.history = $0.list("history") }
   }
-  func reviewChanges(undo: String = "", path: String = "") {
+  func reviewChanges(undo: String = "", path: String = "", recover: Bool = false) {
     let q: JSON = [
       "plan": path.isEmpty ? planPath : path, "selection": assigned, "verified": verified,
-      "pattern": pattern, "sidecars": sidecars, "dvd": dvd, "undo": undo,
+      "recover": recover, "transfer": transfer, "pattern": pattern, "sidecars": sidecars,
+      "dvd": dvd, "undo": undo,
     ]
     perform("preview", q) { result in
-      self.preview = result
-      self.pending = q
-      self.pending["digest"] = result.text("digest")
-      self.confirm = true
+      Task {
+        self.preview = undo.isEmpty ? await self.compareLibrary(result) : result
+        self.pending = q
+        self.pending["digest"] = result.text("digest")
+        self.confirm = true
+      }
     }
   }
   func execute() {
+    guard confirm, !active else { return }
     let request = pending
     confirm = false
-    fresh.remove(request.text("plan"))
-    drafts[request.text("plan")] = nil
-    if request.text("plan") == planPath {
-      historical = true
-      assigned = [:]
-      verified = [:]
-      skipped = []
-    }
-    UserDefaults.standard.set(pattern, forKey: "pattern")
-    perform("apply", request) { result in
+    persistReview()
+    perform("apply", request) { [self] result in
+      fresh.remove(request.text("plan"))
+      drafts[request.text("plan")] = nil
+      if request["recover"] as? Bool == true { dismissedJournals.insert(request.text("undo")) }
+      if request.text("plan") == planPath {
+        historical = true
+        assigned = [:]
+        verified = [:]
+        skipped = []
+      }
+      UserDefaults.standard.set(pattern, forKey: "pattern")
+      saveReviews()
       self.journal = result.text("journal")
       self.note("Finished. Journal saved at " + self.journal)
       self.info = "Changes complete. Review the journal in History."
-      if self.page == .history { self.refreshHistory() } else { self.page = .history }
+      if UserDefaults.standard.bool(forKey: "refreshServer"), !testing {
+        Task {
+          do {
+            _ = try await call("refreshServer", server)
+            note("Server refresh requested.")
+          } catch {
+            note("File changes completed. Server refresh failed.")
+            info = "File changes completed. Refresh the media server manually."
+          }
+          refreshHistory()
+        }
+      } else if self.page == .history {
+        self.refreshHistory()
+      } else {
+        self.page = .history
+      }
     }
   }
 }

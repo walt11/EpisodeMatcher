@@ -67,3 +67,55 @@ def annotate(row, samples, refs, df, metadata, folder):
                 row["evidence"] = {"seconds": start, "query": " ".join(words[max(0,i-4):i+24]),
                                    "reference": " ".join(reference[max(0,j-4):j+24])}
                 return
+
+
+def signals(row, streams, metadata):
+    """Container hints can challenge a match, never authorize one."""
+    tags = getattr(streams, "titles", [])
+    chapters = getattr(streams, "chapters", 0)
+    title = " ".join([Path(row["source"]).stem, *tags])
+    top = row["candidates"][0]
+    notes = [f"{chapters} chapters · {top['unique_hits']} distinctive phrases"]
+    if top.get("runtime_difference_min") is not None:
+        notes.append(f"Runtime differs by {top['runtime_difference_min']:.1f} min")
+    codes = {tuple(map(int, pair)) for pair in em.EP_RE.findall(title)}
+    if codes and codes != {(metadata["season"], top["episode"])}:
+        row.update(status="review", reason="Filename or chapter numbering conflicts with dialogue")
+    if re.search(r"(?i)\b(trailer|interviews?|deleted scenes?|behind the scenes|featurette|bonus|outtakes?)\b",
+                 title.replace("_"," ")):
+        row.update(status="review", reason="Possible extra identified by title or chapter metadata")
+    row["signals"] = notes
+
+
+def reconcile(rows):
+    """Reserve clear claims, then resolve contested suggestions by score and margin."""
+    taken = set()
+    offers = []
+    for row in rows:
+        ranked = row["candidates"]
+        if not ranked:
+            continue
+        top = ranked[0]
+        margin = top["score"] - (ranked[1]["score"] if len(ranked)>1 else 0)
+        row.setdefault("signals", []).append(f"Lead over next candidate · {100*margin:.1f} points")
+        reason = row["reason"].lower()
+        extra = any(word in reason for word in ("possible extra","possible bonus feature"))
+        probable = (row["status"]=="review" and top["unique_hits"]>=35 and margin>=.12
+                    and top["score"]>=.35 and reason.startswith("dialogue evidence"))
+        row["confidence"] = ("Possible extra" if extra else "High confidence" if row["status"]=="high"
+                             else "Unmatched" if row["status"]=="unmatched" else "Probable" if probable
+                             else "Needs review")
+        if row["status"]=="high":
+            taken.add(top["episode"])
+        elif row["status"]=="review" and not extra and "combined" not in reason and "duplicate" not in reason:
+            for c in ranked:
+                if c["unique_hits"]>=20 and c["score"]>=.22:
+                    offers.append((-c["score"],-margin,row["id"],c["episode"],row))
+    used = set()
+    for _, _, rid, episode, row in sorted(offers,key=lambda offer:offer[:4]):
+        if rid not in used and episode not in taken:
+            used.add(rid)
+            taken.add(episode)
+            row["seasonSuggestion"]=episode
+            if episode != row["candidates"][0]["episode"]:
+                row["signals"].append(f"Season alternative · E{episode:02} avoids a competing claim. Verify manually.")

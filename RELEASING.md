@@ -43,3 +43,22 @@ gh release edit "v$version" --draft=false --latest
 ```
 
 Never edit the signed XML or replace an existing published binary. Issue a new build with a higher version. Forks should use their own identifiers, update signing key, feed URL and signing team. The public key and feed settings are in scripts/configure_bundle.py.
+
+## Regression checks for 3.6
+
+The native smoke test sends mouse events to the app’s own window. Run it from a logged-in macOS session. It exercises sidebar navigation, Settings, the season grid, duplicate detection, review draft restoration and invalidation, offline queue behavior and diagnostic privacy. It does not click every control.
+
+To check an upgrade, pass a previously published worker as the second argument to the packaged smoke test. The test creates synthetic MKVs and a separate home folder, uses the prior version to scan and rename, then checks history, undo and partial-journal recovery with the new version.
+
+```bash
+worker=".build/dist/Episode Matcher.app/Contents/MacOS/EpisodeWorker"
+.build/venv/bin/python scripts/desktop_smoke.py "$worker" "$PREVIOUS_SIGNED_WORKER"
+```
+
+For a cross-volume test, supply two writable test folders on different volumes. The script creates its own temporary files inside each, verifies refusal without opt-in, transfers a video and sidecar, then verifies the restored data.
+
+```bash
+.build/venv/bin/python scripts/volume_smoke.py "$FIRST_TEST_FOLDER" "$SECOND_TEST_FOLDER"
+```
+
+For integration testing use a disposable TV library. Check same-title shows, renamed films with sidecars, unmounted shares, mounted read-only destinations, an exhausted subtitle quota and playback of ambiguous matches. Test the scheduling hour on AC and battery. Inspect VoiceOver labels and focus order with Full Keyboard Access, and verify a keyboard-only review using Space, Escape and the Scan menu. Server checks should use a dedicated test library and a token with the minimum permissions required. Do not include a token in a command line or in a bug report.

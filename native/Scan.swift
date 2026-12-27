@@ -31,6 +31,13 @@ struct ScanView: View {
               PanelHeader(
                 title: "Match a season",
                 hint: "Find the series, then select the season on your disc.")
+              if !s.favorites.isEmpty {
+                Menu("Saved folders") {
+                  ForEach(s.favorites, id: \.self) { path in
+                    Button(path) { s.accept([URL(fileURLWithPath: path)]) }
+                  }
+                }
+              }
               SeriesSearch()
               Divider()
               VStack(alignment: .leading, spacing: 10) {
@@ -169,6 +176,11 @@ struct FileBrowser: View {
           Button("Choose Folder…") { s.browse() }
           Button("Choose Videos…") { s.browse(files: true) }
           Divider()
+          if s.favorites.contains(s.job.folder) {
+            Button("Remove from Saved Folders") { s.favorites.removeAll { $0 == s.job.folder } }
+          } else {
+            Button("Save Folder") { s.favorites.append(s.job.folder) }
+          }
           Button("Clear Selection") { s.clearSource() }
         }.fixedSize()
       }.padding()
@@ -220,11 +232,17 @@ struct FileBrowser: View {
         }.contextMenu(forSelectionType: String.self) { paths in
           Button("Include Selected") { s.included.formUnion(paths) }
           Button("Exclude Selected") { s.included.subtract(paths) }
+          Button("Quick Look") {
+            if let first = paths.first { s.quickLook = URL(fileURLWithPath: first) }
+          }
           Button("Show in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
           }
         } primaryAction: { paths in
           if let first = paths.first { NSWorkspace.shared.open(URL(fileURLWithPath: first)) }
+        }.onKeyPress(.space) {
+          if let path = s.fileSelection.first { s.quickLook = URL(fileURLWithPath: path) }
+          return .handled
         }
       }
       Divider()
@@ -257,7 +275,20 @@ struct SeriesSearch: View {
         }
       } else {
         VStack(alignment: .leading, spacing: 7) {
-          Text("TV series").font(.headline)
+          Picker(
+            "Series source",
+            selection: Binding(
+              get: { s.job.maze == true },
+              set: {
+                s.job.maze = $0
+                s.shows = []
+                s.searchIssue = ""
+              })
+          ) {
+            Text("TMDB").tag(false)
+            Text("TVmaze").tag(true)
+          }.pickerStyle(.segmented).labelsHidden().disabled(s.active)
+          if s.job.maze == true { Text("Uses local subtitles only.").font(.caption) }
           HStack(spacing: 6) {
             TextField("Title or title (year)", text: $s.query).textFieldStyle(.roundedBorder)
               .onSubmit { s.lookup() }
@@ -269,7 +300,7 @@ struct SeriesSearch: View {
               s.active || s.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }.controlSize(.large)
           if s.busy == "search" {
-            Text("Searching TMDB…").foregroundStyle(.secondary)
+            Text("Searching…").foregroundStyle(.secondary)
           } else if !s.searchIssue.isEmpty {
             Text(
               s.searchIssue.contains("TMDB_TOKEN")
@@ -296,6 +327,9 @@ struct SeriesSearch: View {
             }.buttonStyle(.plain)
           }
         }
+      }
+      if s.job.maze == true {
+        Link("Data from TVmaze · CC BY-SA", destination: URL(string: "https://www.tvmaze.com/api")!)
       }
       HStack {
         Text("Season").font(.headline)
@@ -344,8 +378,10 @@ struct ScanOptions: View {
         }
         Section("After review") {
           FolderField(label: "Plex or Jellyfin TV root", value: $s.job.output)
-          Text("Leave blank to rename in place. Moving to another volume is unsupported.")
-            .foregroundStyle(.secondary)
+          Text(
+            "Leave blank to rename in place. For other volumes, enable Verified Transfer in Naming."
+          )
+          .foregroundStyle(.secondary)
         }
       }.formStyle(.grouped)
       HStack {

@@ -6,20 +6,35 @@ struct NamingOptions: View {
   @State var format = defaultPattern
   @State var dvd = ""
   @State var sidecars = false
+  @State var transfer = false
   let formats = ["Plex", "Jellyfin", "Short"]
   let templates = [defaultPattern, "{show} {code} {title}", "{code} - {title}"]
   var example: String {
     let ep = s.episodes.first ?? [:]
     let year = s.meta.text("year")
+    let numbers = s.episodes.map { $0.int("episode") }.sorted()
+    let order = dvd.split(separator: ",").compactMap {
+      Int($0.trimmingCharacters(in: .whitespaces))
+    }
+    let first = ep.int("episode")
+    let index = (order.firstIndex(of: first) ?? 0) + 1
+    let number = validOrder && !order.isEmpty && !dvd.hasPrefix("+") ? index : first
+    var label = String(format: "S%02dE%02d", s.meta.int("season"), number)
+    if validOrder, dvd.hasPrefix("+"), let offset = Int(dvd.dropFirst()) {
+      label = String(format: "%03d", offset + (numbers.firstIndex(of: first) ?? 0) + 1)
+    }
     return format.replacingOccurrences(
       of: "{show}", with: s.meta.text("show") + (year.isEmpty ? "" : " (\(year))")
     )
     .replacingOccurrences(of: "{title}", with: ep.text("title")).replacingOccurrences(
-      of: "{code}", with: String(format: "S%02dE%02d", s.meta.int("season"), ep.int("episode")))
+      of: "{code}", with: label)
       + ".mkv"
   }
   var validOrder: Bool {
     if dvd.trimmingCharacters(in: .whitespaces).isEmpty { return true }
+    if dvd.hasPrefix("+"), let n = Int(dvd.dropFirst()) {
+      return n >= 0 && n + s.episodes.count <= 9999
+    }
     return dvd.components(separatedBy: ",").map {
       Int($0.trimmingCharacters(in: .whitespaces)) ?? -1
     }.sorted() == s.episodes.map { $0.int("episode") }.sorted()
@@ -49,13 +64,17 @@ struct NamingOptions: View {
         ).padding(6)
       }
       Divider()
+      Toggle("Verified transfer across volumes", isOn: $transfer)
+      Text(
+        "Checks the entire copy before removing the original. The destination must support hard links."
+      ).font(.caption)
       Toggle("Rename related subtitles, artwork and metadata", isOn: $sidecars)
       Text(
         "Only files with the same base name are included. Language suffixes such as .en.srt are preserved."
       ).font(.callout).foregroundStyle(.secondary)
-      TextField("DVD order (optional)", text: $dvd).textFieldStyle(.roundedBorder)
+      TextField("DVD order or absolute offset", text: $dvd).textFieldStyle(.roundedBorder)
       Text(
-        "Leave blank for broadcast order. To number by disc order, list all \(s.episodes.count) episode numbers separated by commas. The first becomes E01."
+        "Leave blank for broadcast order. To number by disc order, list all \(s.episodes.count) episode numbers separated by commas. For absolute numbering enter +24 to start at 025."
       ).foregroundStyle(validOrder ? Color.secondary : .orange)
       HStack {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -64,6 +83,8 @@ struct NamingOptions: View {
           s.pattern = format
           s.sidecars = sidecars
           s.dvd = dvd
+          s.transfer = transfer
+          s.persistReview()
           dismiss()
         }.buttonStyle(.borderedProminent)
           .disabled(!format.contains("{code}") || !validOrder)
@@ -73,10 +94,12 @@ struct NamingOptions: View {
         format = s.pattern
         sidecars = s.sidecars
         dvd = s.dvd
+        transfer = s.transfer
       }
   }
 }
 struct Confirmation: View {
+  @State var acknowledged = false
   @EnvironmentObject var s: Store
   var body: some View {
     let undo = !s.pending.text("undo").isEmpty
@@ -86,6 +109,20 @@ struct Confirmation: View {
       PanelHeader(
         title: undo ? "Restore original filenames" : "Preview renames",
         hint: "\(changes) files will change. Existing files won’t be overwritten.")
+      if !s.preview.text("serverSummary").isEmpty {
+        ScrollView {
+          Text(s.preview.text("serverSummary")).frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(maxHeight: 55)
+        if s.preview["caution"] as? Bool == true {
+          Toggle("I checked for existing episodes", isOn: $acknowledged)
+        }
+      }
+      if actions.contains(where: { $0["copy"] as? Bool == true }) {
+        Label(
+          "Verified transfer will delete each original after checking its copy.",
+          systemImage: "externaldrive"
+        ).foregroundStyle(.orange)
+      }
       if !undo && s.assigned.count < s.rows.count {
         Label(
           "\(s.rows.count-s.assigned.count) videos are excluded and will stay untouched.",
@@ -105,7 +142,9 @@ struct Confirmation: View {
           .cancelAction)
         Spacer()
         Button(undo ? "Restore \(changes) Files" : "Rename \(changes) Files") { s.execute() }
-          .disabled(s.active || changes == 0).buttonStyle(.borderedProminent)
+          .disabled(
+            s.active || changes == 0 || (s.preview["caution"] as? Bool == true && !acknowledged)
+          ).buttonStyle(.borderedProminent)
       }.controlSize(.large)
     }.padding(22).frame(width: 765, height: 510)
   }

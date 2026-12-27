@@ -86,7 +86,7 @@ class Checkpoint:
     def __init__(self, cache, q, metadata, refs):
         self.folder = cache/"pending"/operations.digest(q)
         self.folder.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256(metadata.read_bytes())
+        digest = hashlib.sha256(b"desktop-3.6"+metadata.read_bytes())
         for path in sorted(refs.rglob("*")):
             if path.is_file() and not path.is_symlink() and path.stat().st_size <= em.MAX_DOWNLOAD:
                 digest.update(str(path.relative_to(refs)).encode())
@@ -111,14 +111,43 @@ class Checkpoint:
         os.replace(stream.name, self.file(path))
 
 
+def model_space(name):
+    from faster_whisper.utils import download_model
+    try:
+        if (Path(download_model(name, local_files_only=True))/"model.bin").is_file():
+            return
+    except Exception:
+        pass
+    needed = {"tiny":100,"base":180,"small":550,"medium":1700,"turbo":1800,"large-v3":3300}[name]
+    if shutil.disk_usage(Path.home()).free < (needed+150)*1024**2:
+        raise ValueError(f"Free at least {needed+150} MB for this speech model or select a smaller model.")
+
+
+def maze_season(show, season):
+    base = f"https://api.tvmaze.com/shows/{show}"
+    series = em.request(base)
+    if series["id"] != show:
+        raise ValueError("TVmaze series mismatch")
+    return em.validate_metadata(dict(show=series["name"], year=(series.get("premiered") or "")[:4],
+        maze_id=show, season=season, attribution="TVmaze CC BY-SA", episodes=[
+            dict(episode=e["number"],title=e["name"],runtime=e.get("runtime"),
+                 overview=re.sub("<[^>]+>", "", e.get("summary") or ""))
+            for e in em.request(base+"/episodes") if e["season"]==season and type(e["number"]) is int]))
+
+
 def scan(q):
     show, season = int(q["showID"]), int(q["season"])
     if show < 1 or not 0 <= season <= 999 or q["model"] not in MODELS:
         raise ValueError("Check the series, season or speech model.")
+    if shutil.disk_usage(Path.home()).free < 100*1024**2:
+        raise ValueError("Free at least 100 MB before scanning.")
     if not files(q):
         raise ValueError("No MKV files found.")
     output = directory(q["output"]) if q.get("output") else None
-    cache = CACHE / f"tmdb-{show}" / f"season-{season:02d}"
+    maze = bool(q.get("maze"))
+    if maze and (q.get("variants") or q.get("importOld")):
+        raise ValueError("TVmaze requires local subtitles. Disable online downloads and legacy import.")
+    cache = CACHE / (f"tmdb-maze-{show}" if maze else f"tmdb-{show}") / f"season-{season:02d}"
     refs = cache/"refs-en"
     refs.mkdir(parents=True, exist_ok=True)
     metadata = cache/"season.json"
@@ -127,6 +156,8 @@ def scan(q):
         previous = em.validate_metadata(em.json_read(old/"season.json"))
         if (previous.get("tmdb_id"), previous["season"]) == (show, season):
             em.json_write(metadata, previous)
+    if maze and not metadata.exists():
+        em.json_write(metadata,maze_season(show,season))
     if q.get("variants") or not metadata.exists():
         import episode_matcher_gui as gui
         gui.load_api_keys(gui.native_keychain())
@@ -134,7 +165,7 @@ def scan(q):
         send(log="Getting episode information…")
         em.cmd_metadata(Args(show_id=show, season=season, out=metadata))
     meta = em.validate_metadata(em.json_read(metadata))
-    if (meta.get("tmdb_id"), meta["season"]) != (show, season):
+    if (meta.get("maze_id" if maze else "tmdb_id"), meta["season"]) != (show, season):
         raise ValueError("Cached show or season mismatch.")
     if q.get("importOld"):
         local_refs(old/"refs-en", refs, meta)
@@ -203,6 +234,9 @@ def access(q):
 def command(q):
     import episode_matcher_gui as gui
     op = q["op"]
+    if op in {"inventory","refreshServer"}:
+        import media_servers
+        return media_servers.command(q,gui.native_keychain())
     if op in {"save","check"}:
         try:
             return access(q)
@@ -214,6 +248,11 @@ def command(q):
             raise ValueError(gui.settings_error(exc)) from None
     if op == "search":
         title = q["query"].strip()
+        if q.get("maze"):
+            import urllib.parse
+            shows = em.request("https://api.tvmaze.com/search/shows?"+urllib.parse.urlencode({"q":title}))
+            return {"shows":[dict(id=x["show"]["id"],name=x["show"]["name"],maze=True,
+                                 first_air_date=x["show"].get("premiered")) for x in shows[:20]]}
         if re.fullmatch("tmdb:[0-9]+", title):
             for path in (CACHE/title.replace(":", "-")).glob("season-*/season.json"):
                 meta=em.validate_metadata(em.json_read(path))
@@ -236,7 +275,7 @@ def command(q):
         src = directory(q["folder"])
         dest = directory(q["output"]) if q.get("output") else src
         if src.stat().st_dev != dest.stat().st_dev:
-            raise ValueError("These folders are on different volumes. Rename in place.")
+            return {"message":"Different volumes. Enable Verified Transfer in Naming. Destination must support hard links."}
         with tempfile.TemporaryDirectory(dir=src) as a, tempfile.TemporaryDirectory(dir=dest) as b:
             test = Path(a)/"check"
             test.write_text("Episode Matcher")
@@ -247,6 +286,7 @@ def command(q):
         if op == "download":
             if q["model"] not in MODELS:
                 raise ValueError("Unknown speech model")
+            model_space(q["model"])
             send(log="Downloading "+q["model"]+"…")
             download_model(q["model"])
         available = []
@@ -267,6 +307,7 @@ def command(q):
                 journals = sorted(path.parent.glob("*/rename-journal.jsonl"), key=lambda j:j.stat().st_mtime, reverse=True)
                 results.append(dict(path=str(path), folder=plan.get("input",""), title=em.show_name(meta), season=meta["season"],
                                     count=len(plan["rows"]), date=path.stat().st_mtime,
+                                    interrupted=[str(p) for p in journals if operations.interrupted(p)],
                                     journals=[str(p) for p in journals]))
             except (ValueError, KeyError, OSError):
                 continue
@@ -277,14 +318,14 @@ def command(q):
             raise ValueError("Choose an original plan from scan history.")
         plan = gui.ReviewSession.read(path).plan
         if op == "open":
-            return {"path":str(path), "plan":plan}
+            return {"path":str(path), "plan":plan, "used":any(path.parent.glob("*/rename-journal.jsonl"))}
         undo = bool(q.get("undo"))
         if undo:
             journal = Path(q["undo"])
             if (journal.resolve()!=journal or journal.name!="rename-journal.jsonl"
-                    or journal.parent.parent!=path.parent or not journal.parent.name.startswith("rename-")):
+                    or journal.parent.parent!=path.parent or not journal.parent.name.startswith(("rename-","undo-") if q.get("recover") else "rename-")):
                 raise ValueError("Select a completed rename journal.")
-            actions = operations.reverse(journal)
+            actions = operations.recover(journal) if q.get("recover") else operations.reverse(journal)
         else:
             actions = operations.preview(plan, q)
         if op == "preview":

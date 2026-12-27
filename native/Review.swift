@@ -13,6 +13,16 @@ struct ReviewView: View {
   @State private var query = ""
   @State private var naming = false
   @State private var missing = false
+  @State private var grid = false
+  @State private var selected = Set<Int>()
+  @AppStorage("reviewFraction") private var fraction = 0.45
+  @State private var initialFraction: Double?
+  var inspector: some View { Inspector(row: s.focused) }
+  func look(_ items: Set<Int>) {
+    if let row = s.rows.first(where: { items.contains($0.int("id")) }) {
+      s.quickLook = URL(fileURLWithPath: row.text("source"))
+    }
+  }
   var visible: [Int] {
     s.rows.compactMap { row in
       let id = row.int("id")
@@ -51,6 +61,14 @@ struct ReviewView: View {
           }
           Spacer()
           if !s.historical {
+            Button(
+              grid ? "Evidence" : "Season Grid",
+              systemImage: grid ? "text.quote" : "square.grid.2x2"
+            ) { grid.toggle() }.background {
+              if s.testing {
+                SidebarProbe(name: grid ? "Evidence" : "Grid").allowsHitTesting(false)
+              }
+            }
             Button("\(s.missing.count) unassigned") { missing.toggle() }.popover(
               isPresented: $missing
             ) {
@@ -124,21 +142,56 @@ struct ReviewView: View {
               Divider()
               let ids = visible
               ScrollViewReader { proxy in
-                List(
-                  selection: Binding<Int?>(
-                    get: { s.focus }, set: { if let new = $0 { s.focus = new } })
-                ) {
+                List(selection: $selected) {
                   ForEach(ids, id: \.self) { id in
                     if let row = s.rows.first(where: { $0.int("id") == id }) {
                       MatchLine(row: row).tag(id).id(id)
+                        .draggable(s.planSignature + "#" + String(id))
                     }
                   }
                 }.listStyle(.inset)
+                  .contextMenu(forSelectionType: Int.self) { items in
+                    Button("Quick Look") { look(items) }
+                    Button("Show in Finder") {
+                      NSWorkspace.shared.activateFileViewerSelecting(
+                        s.rows.filter { items.contains($0.int("id")) }.map {
+                          URL(fileURLWithPath: $0.text("source"))
+                        })
+                    }
+                    if !s.historical {
+                      Button("Skip Selected") { for id in items { s.omit(id) } }
+                      Button("Include High Confidence") {
+                        for row in s.rows
+                        where items.contains(row.int("id")) && row.text("status") == "high" {
+                          if let n = row.list("candidates").first?.int("episode") {
+                            s.select(row, number: n, confirmed: false)
+                          }
+                        }
+                      }
+                    }
+                  }
+                  .onKeyPress(.space) {
+                    look(selected)
+                    return .handled
+                  }
+                  .onChange(of: selected) { old, new in
+                    if let id = new.subtracting(old).first ?? new.first { s.focus = id }
+                  }
+
                   .onChange(of: ids, initial: true) { _, values in
                     if !values.contains(s.focus), let first = values.first { s.focus = first }
-                    if values.contains(s.focus) { proxy.scrollTo(s.focus) }
+                    selected.formIntersection(values)
+                    if values.contains(s.focus) {
+                      if !selected.contains(s.focus) { selected = [s.focus] }
+                      proxy.scrollTo(s.focus)
+                    }
                   }
-                  .onChange(of: s.focus) { _, id in if ids.contains(id) { proxy.scrollTo(id) } }
+                  .onChange(of: s.focus) { _, id in
+                    if ids.contains(id) {
+                      if !selected.contains(id) { selected = [id] }
+                      proxy.scrollTo(id)
+                    }
+                  }
                   .overlay {
                     if ids.isEmpty {
                       EmptyPane(
@@ -153,12 +206,25 @@ struct ReviewView: View {
                     }
                   }
               }
-            }.frame(width: min(490, bounds.size.width * 0.47))
-            Divider()
+            }.frame(width: max(330, min(bounds.size.width - 360, bounds.size.width * fraction)))
+            Divider().frame(width: 9).contentShape(Rectangle()).gesture(
+              DragGesture().onChanged { value in
+                if initialFraction == nil { initialFraction = fraction }
+                fraction = max(
+                  0.3,
+                  min(
+                    0.65,
+                    (initialFraction ?? fraction) + value.translation.width / bounds.size.width))
+              }.onEnded { _ in initialFraction = nil }
+            ).accessibilityLabel("Resize review panes")
             if visible.isEmpty {
               Color(nsColor: .windowBackgroundColor).frame(minWidth: 344)
             } else {
-              Inspector(row: s.focused).id(s.focus).frame(minWidth: 344, maxWidth: .infinity)
+              if grid && !s.historical {
+                SeasonGrid(showing: $grid)
+              } else {
+                inspector.id(s.focus).frame(minWidth: 344, maxWidth: .infinity)
+              }
             }
           }
         }
@@ -215,7 +281,8 @@ struct MatchLine: View {
         : skipped
           ? "Skipped"
           : number == nil
-            ? "Needs review" : s.verified[String(id)] != nil ? "Verified" : "High confidence"
+            ? (row.text("confidence").isEmpty ? "Needs review" : row.text("confidence"))
+            : s.verified[String(id)] != nil ? "Verified" : "High confidence"
     let match = number ?? top?.int("episode")
     HStack(spacing: 10) {
       if !s.historical {
@@ -321,6 +388,9 @@ struct Inspector: View {
           if !ep.text("overview").isEmpty { Text(ep.text("overview")).foregroundStyle(.secondary) }
           Label(row.text("reason"), systemImage: "info.circle").fixedSize(
             horizontal: false, vertical: true)
+          ForEach(row["signals"] as? [String] ?? [], id: \.self) {
+            Text($0).font(.callout).foregroundStyle(.secondary)
+          }
           ForEach(row["warnings"] as? [String] ?? [], id: \.self) {
             Text($0).foregroundStyle(.orange)
           }
@@ -455,6 +525,12 @@ struct Clip: View {
   func play() {
     cleanup()
     problem = ""
+    if let free = try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [
+      .volumeAvailableCapacityKey
+    ]).volumeAvailableCapacity, free < 180_000_000 {
+      problem = "Free at least 180 MB to generate a preview."
+      return
+    }
     let p = Process()
     let target = FileManager.default.temporaryDirectory.appendingPathComponent(
       "EpisodeMatcher-\(UUID()).mov")

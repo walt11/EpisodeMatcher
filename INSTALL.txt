@@ -11,7 +11,10 @@ EPISODE MATCHER — Apple Silicon Mac
    Choose an episode and verify it, or skip the file. Click Preview Renames
    to check the exact destination paths before confirming changes.
 
-Use Scan History to review saved scans or preview undo for completed changes.
+Use Scan History to resume drafts or preview undo for completed changes.
+Open Recovery to inspect interrupted moves before rescanning.
+For different volumes, select Verified Transfer in Naming. Back up your files.
+Configure optional scheduling and media servers in Settings.
 Watch folders scan while the app runs. They never rename automatically.
 
 No Terminal, Python, Homebrew, FFmpeg or existing project is required

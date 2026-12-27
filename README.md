@@ -2,7 +2,7 @@
 
 [**Download for Mac**](https://github.com/walt11/EpisodeMatcher/releases/latest) · Apple Silicon · macOS 26 or later
 
-Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue against episode subtitles. Review the proposed Plex filenames and approve exactly which videos to rename. The app can rename files in place or organize them under a Plex TV folder on the same volume.
+Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue against episode subtitles. Review the proposed Plex filenames and approve exactly which videos to rename. The app can rename files in place or organize them under a TV folder. Cross-volume moves require explicit approval in Naming.
 
 ## Install
 
@@ -18,7 +18,7 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 2. In **Set Up Scan**, drop a folder or choose individual MKVs from one folder. Use the checkboxes to exclude extras. **Include subfolders** controls which videos appear.
 3. Enter the series title and optional year, click **Find**, choose the series and set the season. For cached series, enter `tmdb:123` with the actual ID. Keep the current folders to rename in place. The menu beside **Scan Season** offers **Test Folder Access**, which creates and removes a temporary file and hard link.
 4. Open **Options** to import local subtitles, choose up to three reference versions per episode or adjust speech recognition. Choose **Local only** to avoid subtitle downloads. Each online reference may consume quota.
-5. Click **Scan Season** or queue multiple seasons. Scans never rename videos. **Scan History** reopens results. Your choices stay with each scan during the session. Older scans open read-only and offer **Set Up Rescan**.
+5. Click **Scan Season** or queue multiple seasons. Scans never rename videos. **Scan History** reopens results. Unapplied drafts persist across restarts. Applied scans and older plans without a draft offer **Set Up Rescan**.
 6. In **Review Matches**, select **To Review** to focus on uncertain files. Compare the suggested episode, competing matches and dialogue. Click **Play at** to preview the matching section. Drag the time slider to generate a new 45-second preview, or choose **Open Original** for full playback.
 7. Choose an episode and click **Verify & Include** only after checking it, or choose **Skip File**. Unresolved videos stay excluded. Resolve any duplicate assignments. Use **Naming** for Plex or Jellyfin filenames and optional sidecars. **Preview Renames** shows the exact paths before confirmation.
 
@@ -40,9 +40,21 @@ For example, a confirmed match for `D1_t03.mkv` might become `Example Series (20
 ## Naming and recovery
 
 - The filename pattern supports `{show}`, `{code}` and `{title}`. Keep the episode code. DVD order is optional. For a three-episode disc with broadcast episode 2 first, use `2,1,3`. Matching remains based on dialogue. The order affects output numbering only.
-- Sidecar handling is opt-in. Matching filenames such as `D1_t03.en.srt` retain their language suffix. Review every proposed path before confirming. Files stay on the same volume, which must support hard links.
-- **Scan History → Preview Undo** reverses completed moves after checking fingerprints and collisions. Partial operations require journal inspection and a fresh scan. The app never overwrites a destination.
+- Sidecar handling is opt-in. Matching filenames such as `D1_t03.en.srt` retain their language suffix. Review every proposed path before confirming. The destination must support hard links.
+- **Scan History → Preview Undo** reverses completed moves after checking fingerprints and collisions. For an interrupted rename or undo, open **Scan History → Recovery**. Inspect the journal, then preview rollback of verified moves. If both names exist or neither copy can be verified, the app leaves them alone. Dismissing the reminder keeps the journal. The app never overwrites a destination.
 - Intro and credit filtering uses timing. Extra audio windows help distinguish ambiguous matches. Possible bonus or combined files are flagged heuristically. Verify these manually. The app does not split videos.
+
+### Verified transfer
+
+For a different destination volume, enable **Naming → Verified transfer**. This stages each file on the destination, flushes it and compares the complete SHA-256 hashes of both copies. It publishes without overwriting an existing file and checks identity again before removing the source. Undo also requires both volumes and sufficient space. Keep backups. A batch is a series of individual moves and can stop partway through. Normal same-volume moves use hard links. New scan fingerprints sample the beginning, middle and end of a file along with its size, modification time, inode and device. Changes outside the samples can escape detection if all metadata also matches.
+
+### Season review and metadata
+
+**Overview** shows recent scans, active progress, current review counts, the last reported quota, available disk space and watched folder status. Use **Season Grid** in Review Matches to see assignments. Click an episode with a file selected or drag a row onto a card. Confirm the assignment after checking the evidence. Command-click or Shift-click to select multiple rows and use the context menu to include high-confidence files or skip selections. Space requests Quick Look where macOS supports the file format. Drag the divider to resize the review panes.
+
+Chapter and filename hints can flag contradictory matches. Competing files receive suggestions based on available episodes and dialogue scores. These suggestions and the Probable label are heuristics for review. Only high-confidence rows start included. Videos with identical samples and size are checked by full content hash before reusing a result. To number episodes continuously across seasons, enter the previous episode count with a plus sign in Naming, such as \`+24\` to start at 025.
+
+Choose TVmaze in Set Up Scan if TMDB is unavailable. Select a series, then supply local SRT, VTT or TXT references in Options. TVmaze has its own cached IDs and uses numbered episodes. Legacy imports and OpenSubtitles retrieval require TMDB. Episode data provided by [TVmaze](https://www.tvmaze.com/api) is available under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## Queue and automation
 
@@ -50,17 +62,27 @@ Use **Add to Queue** for each season, then **Run Queue**. Pause and resume an ac
 
 Select all videos in a folder and choose **Watch This Folder** from the menu beside **Scan Season**. Each entry in **Watched Folders** monitors one configured season while the app is running. It includes existing files and checks for stable size and modification time every 30 seconds when idle. An unchanged file can still be an unfinished rip. Wait for MakeMKV to finish and inspect the results. Watched scans can use API quota. They never rename automatically. Remove a watch to stop monitoring.
 
-**Settings → Speech & Data** lists cached models after Refresh and can download the selected model ahead of time. The sidebar shows the last remaining quota reported by OpenSubtitles with its timestamp. Enable completion notifications or choose a color scheme in **General**.
+**Settings → Speech & Data** lists cached models after Refresh and can download the selected model ahead of time. Overview shows the last remaining quota reported by OpenSubtitles with its timestamp. Enable completion notifications or choose a color scheme in **General**.
+
+**Settings → Automation** controls speech CPU threads, processor preference, concurrent media probes, a daily start hour, battery pauses, idle sleep prevention, menu bar status and the Scan Season shortcut. Keep the app running during the scheduled hour. The queue runs once per day during that hour. Independent jobs continue after a failure. Unavailable folders retry every minute, and selected temporary connection failures retry twice. Use Run Queue to retry other jobs. Use **Change → Save Folder** for frequently used locations. Mount network shares in Finder.
+
+Watch mode waits for stable size and timestamps for 120 seconds by default. It also waits for the MakeMKV desktop app to close unless you disable that preference. This uses file observations and running applications. There is no direct control of MakeMKV. An interrupted writer can look idle. Files are recorded as processed after successful inspection.
+
+### Optional media server
+
+In **Settings → Library**, choose Plex or Jellyfin. Supply a trusted HTTPS server URL and token, plus the TV library number for Plex or an optional parent ID for Jellyfin. Test the connection to save a token in Keychain. The two automatic actions default to off. Preview checks compare series title, broadcast season and episode numbers. Identically titled remakes, unmatched names or different ordering can produce misleading results. Check these manually. The refresh option requests a Plex section refresh or a Jellyfin library refresh after changes.
 
 ## Privacy and storage
 
-- Videos and speech recognition stay on your Mac. Series searches and artwork requests contact TMDB. Online reference lookups contact OpenSubtitles and may use your download allowance. Use only references you have permission to access.
+- Videos and speech recognition stay on your Mac. Searches go to your selected provider. TMDB artwork requests go to TMDB image hosting. Online reference lookups contact OpenSubtitles and may use your download allowance. Use only references you have permission to access.
 - The first audio scan downloads the selected Whisper model from Hugging Face. Auto mode tries Apple Metal and falls back to CPU. Embedded text subtitles are preferred. Image subtitles need audio matching.
 - Saved credentials use macOS Keychain. Update checks contact GitHub. Turning off automatic checks leaves manual checks available.
 - Finder → Go → Go to Folder opens `~/Library/Application Support/Episode Matcher/work/automatic/`. Season metadata, references, plans and journals persist across upgrades. Keep plans and journals private because they contain local paths and short dialogue excerpts. Queue and watch settings persist in user defaults.
 - Enable the import option to reuse missing metadata and references from `~/Desktop/episode-matcher`. For another cache, copy only the corresponding `season.json` and authorized `refs-en` files into `tmdb-<id>/season-<nn>/` under that folder. Preserve newer files. Local subtitle references need an episode code such as `S01E02.srt`.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+**Overview → Export Diagnostics** writes a JSON file locally with app version, operating system, hardware capacity and operation counts. It omits free-form logs, filenames, credentials, server addresses and dialogue. Review the file before sharing.
 
 ## Development
 

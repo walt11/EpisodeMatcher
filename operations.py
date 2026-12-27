@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 import string
+import shutil
 
 import episode_matcher as em
 
@@ -13,8 +14,8 @@ SIDECARS = {".srt", ".vtt", ".ass", ".ssa", ".nfo", ".jpg", ".png", ".sub", ".id
 DEFAULT = "{show} - {code} - {title}"
 
 
-def filename(pattern, meta, ep, number):
-    fields = {"show": em.show_name(meta), "code": em.episode_code(meta, number),
+def filename(pattern, meta, ep, number, absolute=False):
+    fields = {"show": em.show_name(meta), "code": f"{number:03d}" if absolute else em.episode_code(meta, number),
               "title": em.clean_name(ep["title"])}
     if "{code}" not in pattern or len(pattern) > 160 or any(c in pattern for c in "/\\:"):
         raise ValueError("Use {code} and a filename without path separators.")
@@ -30,6 +31,7 @@ def filename(pattern, meta, ep, number):
 def validate(actions):
     if not actions:
         raise ValueError("No changes selected.")
+    space = {}
     sources, destinations, identities = set(), set(), set()
     for item in actions:
         src, dst = map(Path, (item["source"], item["destination"]))
@@ -38,7 +40,7 @@ def validate(actions):
             raise ValueError("Unsafe path. Check for symbolic links.")
         if src.suffix.lower() != dst.suffix.lower() or src.suffix.lower() not in SIDECARS | {".mkv"}:
             raise ValueError("Invalid extension.")
-        if em.fingerprint(src) != fp:
+        if not em.unchanged(src, fp):
             raise ValueError(f"Changed file. Rescan {src.name}.")
         sk, dk = em.path_key(src), em.path_key(dst)
         identity = (fp["device"], fp["inode"])
@@ -53,7 +55,12 @@ def validate(actions):
             raise ValueError(f"Destination exists: {dst}")
         ancestor = next(p for p in dst.parents if p.exists())
         if ancestor.stat().st_dev != fp["device"]:
-            raise ValueError("Destination is on another volume. Rename in place.")
+            if not item.get("copy"):
+                raise ValueError("Another volume requires Verified Transfer in Naming.")
+            device = ancestor.stat().st_dev
+            space[device] = space.get(device, 0) + fp["size"]
+            if shutil.disk_usage(ancestor).free < space[device] + 64*1024**2:
+                raise ValueError("Insufficient space for verified transfer.")
         if not os.access(ancestor, os.W_OK) or not os.access(src.parent, os.W_OK):
             raise ValueError("A source or destination folder is read-only.")
     return actions
@@ -68,7 +75,12 @@ def preview(plan, request):
     meta = session.meta
     mapping = request.get("dvd", "").strip()
     numbers = sorted(session.episodes)
-    if mapping:
+    absolute = mapping.startswith("+")
+    if absolute:
+        offset = int(mapping[1:])
+        if not 0 <= offset <= 9999 or offset+len(numbers)>9999:
+            raise ValueError("Check absolute episode offset.")
+    elif mapping:
         order = [int(x.strip()) for x in mapping.split(",")]
         if sorted(order) != numbers:
             raise ValueError("DVD order must list each broadcast episode once, separated by commas.")
@@ -77,8 +89,10 @@ def preview(plan, request):
     # Retain the original engine's source, membership and duplicate checks.
     def name_for(ep):
         target = numbers.index(ep["episode"])+1 if mapping else ep["episode"]
+        if absolute:
+            return filename(pattern, meta, ep, offset+target, absolute=True)
         return filename(pattern, meta, ep, target)
-    selected = em.actions_for(plan,session.selected,True,name_for if mapping or pattern != DEFAULT else None)
+    selected = em.actions_for(plan,session.selected,True,name_for if mapping or pattern != DEFAULT else None, allow_copy=request.get("transfer", False))
     actions = []
     for row, number, src, dest in selected:
         actions.append(dict(row=row["id"], source=str(src), destination=str(dest), fingerprint=row["fingerprint"]))
@@ -91,6 +105,10 @@ def preview(plan, request):
                     continue
                 actions.append(dict(row=row["id"], source=str(path),
                                     destination=str(dest.with_name(dest.stem+remainder)), fingerprint=em.fingerprint(path)))
+    if request.get("transfer"):
+        for item in actions:
+            parent = next(p for p in Path(item["destination"]).parents if p.exists())
+            item["copy"] = parent.stat().st_dev != item["fingerprint"]["device"]
     return validate(actions)
 
 
@@ -100,7 +118,7 @@ def reverse(journal):
     if sum(e["state"] == "intent" for e in entries) != len(completed):
         raise ValueError("Incomplete operation. Inspect the journal and rescan before proceeding.")
     return validate([dict(row=e["row"], source=e["destination"], destination=e["source"],
-                          fingerprint=e["fingerprint"]) for e in reversed(completed)])
+                          fingerprint=e.get("result", e["fingerprint"]), copy=e.get("copy",False)) for e in reversed(completed)])
 
 
 def digest(actions):
@@ -127,9 +145,75 @@ def apply(actions, expected, parent, undo=False):
             record(item, "intent")
             try:
                 validate([item])
-                em.safe_move(src, dst, item["fingerprint"])
+                if item.get("copy"):
+                    transfer(src, dst, item["fingerprint"])
+                else:
+                    em.safe_move(src, dst, item["fingerprint"])
             except Exception as exc:
                 record(item, "failed", error=str(exc))
                 raise ValueError(f"Rename stopped. Inspect {journal} and rescan. {exc}") from exc
-            record(item, "renamed")
+            record(item, "renamed", result=em.fingerprint(dst))
     return str(journal)
+
+
+def full_hash(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
+def transfer(src, dst, expected):
+    """Publish exclusively on the target volume. Interrupted copies keep the source."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.resolve() != dst or src.resolve() != src or not em.unchanged(src, expected):
+        raise ValueError("Source or destination changed.")
+    with tempfile.TemporaryDirectory(dir=dst.parent, prefix=".EpisodeMatcher-") as staging:
+        temp = Path(staging)/"copy"
+        shutil.copy2(src, temp, follow_symlinks=False)
+        with temp.open("rb") as stream:
+            os.fsync(stream.fileno())
+        if full_hash(temp) != full_hash(src):
+            raise ValueError("Transfer verification failed. Source retained.")
+        checked = em.fingerprint(temp)
+        if dst.resolve() != dst or src.resolve() != src or not em.unchanged(src, expected):
+            raise ValueError("Path changed during transfer.")
+        os.link(temp, dst, follow_symlinks=False)
+        if not em.unchanged(dst, checked) or not em.unchanged(src, expected):
+            raise ValueError("File changed. Both copies retained.")
+        src.unlink()
+
+
+def interrupted(journal):
+    try:
+        steps = em.json_read(journal.parent/"actions.json")
+        records = [json.loads(line) for line in journal.read_text().splitlines()]
+        return sum(r["state"] in ("renamed","already named") for r in records) != len(steps)
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
+def recover(journal):
+    """Offer rollback only for proven moves. Never resolve ambiguous pairs by deletion."""
+    if not interrupted(journal):
+        raise ValueError("No unfinished batch. Use Preview Undo for a completed rename.")
+    entries = []
+    for line in journal.read_text().splitlines():
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            break
+    actions = []
+    for entry in reversed(entries):
+        if entry.get("state") != "intent":
+            continue
+        src, dst = Path(entry["source"]), Path(entry["destination"])
+        if os.path.lexists(src) or not dst.is_file():
+            continue
+        done = next((r for r in entries if r.get("state")=="renamed" and
+                     r["source"]==str(src) and r["destination"]==str(dst)), {})
+        fp = done.get("result", entry["fingerprint"])
+        if em.unchanged(dst, fp):
+            actions.append(dict(row=entry["row"], source=str(dst), destination=str(src),
+                                fingerprint=fp, copy=entry.get("copy",False)))
+    if not actions:
+        raise ValueError("No unambiguous moves to restore. Check both folders and the journal. No files changed.")
+    return validate(actions)

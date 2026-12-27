@@ -31,6 +31,13 @@ struct QueueView: View {
               ForEach(s.jobs) { job in
                 HStack(spacing: 12) {
                   JobTitle(job: job)
+                  if let problem = job.failure {
+                    VStack {
+                      Text(problem).foregroundStyle(.orange).lineLimit(3)
+                      Text(job.retryAfter == nil ? "Run Queue to retry" : "Waiting to retry").font(
+                        .caption)
+                    }
+                  }
                   Spacer()
                   if job.id == s.jobs.first?.id && s.running {
                     Label(
@@ -145,6 +152,7 @@ struct HistoryView: View {
         TextField("Filter by series", text: $filter).textFieldStyle(.roundedBorder).frame(
           maxWidth: 300)
         Spacer()
+        Button("Recovery…") { s.recoveryOpen = true }
         Button("Show Cache in Finder", systemImage: "folder") {
           NSWorkspace.shared.open(appSupport.appendingPathComponent("work/automatic"))
         }
@@ -201,8 +209,10 @@ struct HistoryView: View {
           if matches.isEmpty { ContentUnavailableView.search(text: filter) }
         }
         Divider()
-        Text("Older scans are read-only. Set up a rescan to check the files again.").font(.callout)
-          .foregroundStyle(.secondary).padding()
+        Text("Saved drafts can be resumed. Rescan read-only results to make changes.").font(
+          .callout
+        )
+        .foregroundStyle(.secondary).padding()
       }
     }
   }
@@ -327,7 +337,9 @@ struct Preferences: View {
           Button("Check for Updates…") { EMCheck() }.disabled(s.active)
         }.disabled(!s.updateReady)
       }.tabItem { Label("General", systemImage: "gearshape") }.tag(2)
-    }.formStyle(.grouped).frame(width: 555, height: 545)
+      AutomationPane().tabItem { Label("Automation", systemImage: "clock") }.tag(3)
+      ServerPane().tabItem { Label("Library", systemImage: "externaldrive") }.tag(4)
+    }.formStyle(.grouped).frame(width: 620, height: 560)
       .onChange(of: s.settingsTab) { _, tab in
         message = ""
         if tab == 1 && !checked && !s.active { request("models") }

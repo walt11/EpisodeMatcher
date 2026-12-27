@@ -5,6 +5,7 @@ import collections
 import getpass
 import gc
 import html
+import hashlib
 import json
 import math
 import os
@@ -320,8 +321,12 @@ def run_command(args, timeout=1800):
     return r.stdout
 
 
+class MediaStreams(list):
+    """Keep stream selection compatible with the CLI while providing container hints."""
+
+
 def probe(path):
-    obj = json.loads(run_command(["ffprobe", "-v", "error", "-show_format", "-show_streams",
+    obj = json.loads(run_command(["ffprobe", "-v", "error", "-show_format", "-show_streams", "-show_chapters",
                                   "-of", "json", str(path)], 120))
     try:
         duration = float(obj.get("format", {}).get("duration", 0))
@@ -329,7 +334,12 @@ def probe(path):
             duration = 0
     except (TypeError, ValueError):
         duration = 0
-    return duration, obj.get("streams", [])
+    streams = MediaStreams(obj.get("streams", []))
+    chapters = obj.get("chapters", [])
+    streams.chapters = len(chapters)
+    streams.titles = [str(item.get("tags", {}).get("title", ""))[:200]
+                      for item in [obj.get("format", {}), *chapters[:100]]]
+    return duration, streams
 
 
 def select_stream(streams, kind, language, text_only=False):
@@ -388,7 +398,13 @@ class Audio:
             raise RuntimeError("Audio matching requires pip install -r requirements-audio.txt")
         compute_type = "float16" if self.device == "mps" else "int8"
         print(f"    Loading Whisper model ({self.model_name}, {self.device.upper()}, {compute_type})...", flush=True)
-        return WhisperModel(self.model_name, device=self.device, compute_type=compute_type)
+        options = {}
+        if os.environ.get("EM_THREADS"):
+            options["cpu_threads"] = min(16,max(1,int(os.environ["EM_THREADS"])))
+        if os.environ.get("EM_DESKTOP"):
+            from desktop import model_space
+            model_space(self.model_name)
+        return WhisperModel(self.model_name, device=self.device, compute_type=compute_type, **options)
 
     def _infer(self, waveform, language):
         if self.model is None:
@@ -460,7 +476,23 @@ def fingerprint(path):
     s = path.lstat()
     if not stat.S_ISREG(s.st_mode):
         fail(f"Not a regular file (symlinks rejected): {path}")
-    return {"size": s.st_size, "mtime_ns": s.st_mtime_ns, "inode": s.st_ino, "device": s.st_dev}
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        for offset in sorted({0, max(0, s.st_size//2-32768), max(0, s.st_size-65536)}):
+            stream.seek(offset)
+            digest.update(stream.read(65536))
+        after = os.fstat(stream.fileno())
+    if (s.st_size, s.st_mtime_ns, s.st_ino, s.st_dev) != (after.st_size, after.st_mtime_ns, after.st_ino, after.st_dev):
+        fail("File changed during verification")
+    return {"size": s.st_size, "mtime_ns": s.st_mtime_ns, "inode": s.st_ino, "device": s.st_dev,
+            "sample": digest.hexdigest()}
+
+
+def unchanged(path, expected):
+    current = fingerprint(path)
+    if "sample" not in expected:  # legacy journals
+        current.pop("sample")
+    return current == expected
 
 
 def paths_for(folder, recursive):
@@ -505,6 +537,19 @@ def cmd_scan(a):
     audio = Audio(a.model, a.device)
     rows = []
     checkpoint = getattr(a, "checkpoint", None)
+    seen = {}
+    sizes = collections.Counter(p.stat().st_size for p in files) if desktop else {}
+    def remember(row):
+        fp = row["fingerprint"]
+        if sizes.get(fp["size"],0)>1:
+            seen.setdefault((fp["size"],fp["sample"]),row)
+        rows.append(row)
+    probes = {}
+    def inspect(video):
+        try:
+            return fingerprint(video), probe(video)
+        except Exception as exc:
+            return exc
     for i, path in enumerate(files, 1):
         print(f"[{i}/{len(files)}] {path.name}", flush=True)
         samples = []
@@ -513,8 +558,17 @@ def cmd_scan(a):
             existing = checkpoint.read(path, before)
             if existing:
                 print(f"Restored scan for {path.name}", flush=True)
-                rows.append({**existing, "id": i})
+                remember({**existing, "id": i})
                 continue
+        prior = seen.get((before["size"],before["sample"]))
+        if desktop and prior and before["size"]:
+            from operations import full_hash
+            if full_hash(Path(prior["source"])) == full_hash(path) and fingerprint(path) == before:
+                rows.append({**prior, "id":i, "source":str(path), "fingerprint":before,
+                             "signals":list(prior.get("signals",[])), "warnings":[], "status":"review",
+                             "reason":f"Duplicate of file {prior['id']} • identical contents"})
+                continue
+        streams = []
         errors = []
         sidecars = [p.name for p in path.parent.glob(path.stem + ".*")
                     if p != path and p.suffix.lower() in {".srt", ".vtt", ".ass", ".nfo", ".jpg", ".png", ".sub", ".idx"}]
@@ -524,7 +578,21 @@ def cmd_scan(a):
         best = rank([], refs, df, meta, duration, "subtitle")
         status, reason = "unmatched", "No dialogue evidence"
         try:
-            duration, streams = probe(path)
+            if desktop and int(os.getenv("EM_PROBES","1")) > 1:
+                if path not in probes:
+                    from concurrent.futures import ThreadPoolExecutor
+                    batch = files[i-1:i-1+min(4,int(os.environ["EM_PROBES"]))]
+                    with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                        probes = dict(zip(batch,pool.map(inspect,batch)))
+                result = probes.pop(path)
+                if isinstance(result,Exception):
+                    raise result
+                if result[0]!=before:
+                    duration,streams=probe(path)
+                else:
+                    duration,streams=result[1]
+            else:
+                duration, streams = probe(path)
             best = rank([], refs, df, meta, duration, "subtitle")
             if refs:
                 try:
@@ -540,7 +608,7 @@ def cmd_scan(a):
                         tokens = audio.transcribe(path, streams, duration, a.language, a.sample_seconds, samples=audio_samples)
                         if desktop and duration >= 300 and audio_samples:
                             first = rank(tokens, refs, df, meta, duration, "audio")
-                            if classify(first, True, duration)[0] != "high":
+                            if classify(first, True, duration)[0] != "high" or (best[0]["unique_hits"]>=35 and first[0]["episode"] != best[0]["episode"]):
                                 print("Checking two additional dialogue sections…", flush=True)
                                 audio.transcribe(path, streams, duration, a.language,
                                                           min(a.sample_seconds, duration*.10),
@@ -568,11 +636,14 @@ def cmd_scan(a):
         row = {"id": i, "source": str(path), "fingerprint": before, "duration_seconds": round(duration, 2),
                "status": status, "reason": reason, "candidates": best, "warnings": errors}
         if desktop:
+            row["inspected"] = reason not in {"Could not inspect file", "Source changed during analysis"}
             from evidence import annotate
             annotate(row, samples, refs, df, meta, a.refs)
-            if checkpoint and fingerprint(path) == before:
+            from evidence import signals
+            signals(row, streams, meta)
+            if checkpoint and fingerprint(path) == before and reason != "Could not inspect file":
                 checkpoint.save(path, row)
-        rows.append(row)
+        remember(row)
     mark_duplicates(rows)
     episodes = {e["episode"]: e for e in meta["episodes"]}
     for row in rows:
@@ -582,6 +653,9 @@ def cmd_scan(a):
             dest = Path(row["proposed_destination"])
             if os.path.lexists(dest) and dest != Path(row["source"]):
                 row["status"], row["reason"] = "review", row["reason"] + "; destination exists"
+    if desktop:
+        from evidence import reconcile
+        reconcile(rows)
     plan = {"version": VERSION, "metadata": meta, "input": str(folder), "output": str(root) if root else None,
             "reference_count": len(refs), "rows": rows}
     json_write(a.plan, plan)
@@ -620,7 +694,7 @@ def parse_approvals(values):
     return approvals
 
 
-def actions_for(plan, approvals, only_approved=False, name_for=None):
+def actions_for(plan, approvals, only_approved=False, name_for=None, allow_copy=False):
     meta = validate_metadata(plan["metadata"])
     episodes = {e["episode"]: e for e in meta["episodes"]}
     allowed = {r["id"] for r in plan["rows"]}
@@ -653,7 +727,7 @@ def actions_for(plan, approvals, only_approved=False, name_for=None):
         seen_episode.add(n)
         seen_dest.add(path_key(dest))
         seen_source.add(path_key(source))
-        if fingerprint(source) != row["fingerprint"]:
+        if not unchanged(source, row["fingerprint"]):
             fail(f"Source changed since scan: {source}; rescan before applying")
         if source.resolve() != source:
             fail(f"Source path traverses a symlink: {source}")
@@ -669,13 +743,13 @@ def actions_for(plan, approvals, only_approved=False, name_for=None):
         ancestor = dest.parent
         while not ancestor.exists():
             ancestor = ancestor.parent
-        if ancestor.stat().st_dev != source.stat().st_dev:
+        if not allow_copy and ancestor.stat().st_dev != source.stat().st_dev:
             fail(f"Destination is on a different filesystem: {dest}. Rename in place instead.")
     return selected
 
 
 def safe_move(source, dest, expected):
-    if fingerprint(source) != expected:
+    if not unchanged(source, expected):
         fail(f"Source changed before move: {source}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.resolve() != dest or source.resolve() != source:
@@ -683,7 +757,7 @@ def safe_move(source, dest, expected):
     # Atomic no-clobber hard link then unlink. If interrupted, both names
     # may remain, but the underlying data is not lost.
     os.link(source, dest, follow_symlinks=False)
-    if fingerprint(dest) != expected or fingerprint(source) != expected:
+    if not unchanged(dest, expected) or not unchanged(source, expected):
         fail(f"Source changed during hard-link operation; both names retained: {source}, {dest}")
     source.unlink()
 

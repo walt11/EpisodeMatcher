@@ -50,13 +50,16 @@ struct FinishedScan: Identifiable {
   let job: Job, path: String, count: Int
   var id: String { path }
 }
-struct ReviewDraft {
+struct ReviewDraft: Codable {
   let assigned, verified: [String: Int]
   let skipped: Set<Int>
   let focus: Int
   let pattern, dvd: String
-  let sidecars: Bool
+  let sidecars, transfer: Bool
+  let signature: String
   @MainActor init(store s: Store) {
+    signature = s.planSignature
+    transfer = s.transfer
     assigned = s.assigned
     verified = s.verified
     skipped = s.skipped
@@ -66,6 +69,8 @@ struct ReviewDraft {
     sidecars = s.sidecars
   }
   @MainActor func restore(_ s: Store) {
+    guard signature == s.planSignature else { return }
+    s.transfer = transfer
     s.assigned = assigned
     s.verified = verified
     s.skipped = skipped
@@ -84,6 +89,9 @@ extension Store {
     if job.folder.isEmpty { return "Choose the videos for one season." }
     if !folderError.isEmpty { return "Choose an accessible folder with MKV files." }
     if included.isEmpty { return "Select at least one video." }
+    if job.maze == true && (job.variants > 0 || job.importOld || job.refs.isEmpty) {
+      return "For TVmaze, choose local subtitles in Options and turn off legacy import."
+    }
     if job.showID == 0 {
       return shows.isEmpty
         ? "Find a series to match these videos." : "Select the correct series from the results."
@@ -193,7 +201,9 @@ extension Store {
       let meta = plan.obj("metadata")
       var next = Job()
       next.title = meta.text("show")
-      next.showID = meta.int("tmdb_id")
+      next.maze = meta.int("maze_id") > 0
+      next.showID = next.maze == true ? meta.int("maze_id") : meta.int("tmdb_id")
+      if next.maze == true { next.variants = 0 }
       next.poster = meta.text("poster")
       next.season = meta.int("season")
       next.folder = plan.text("input")
@@ -206,7 +216,13 @@ extension Store {
       page = .review
       return
     }
-    perform("open", ["plan": path]) { self.display($0, history: !self.fresh.contains(path)) }
+    perform("open", ["plan": path]) { result in
+      if result["used"] as? Bool == true {
+        self.fresh.remove(path)
+        self.drafts[path] = nil
+      }
+      self.display(result, history: !self.fresh.contains(path))
+    }
   }
   var conflicts: Set<Int> {
     Set(Dictionary(grouping: assigned.values, by: { $0 }).filter { $0.value.count > 1 }.keys)
@@ -222,6 +238,7 @@ extension Store {
     assigned[String(id)] = nil
     verified[String(id)] = nil
     skipped.insert(id)
+    persistReview()
   }
   func select(_ row: JSON, number: Int, confirmed: Bool) {
     let id = row.int("id")
@@ -233,5 +250,6 @@ extension Store {
     assigned[key] = number
     verified[key] = confirmed ? number : nil
     skipped.remove(id)
+    persistReview()
   }
 }
