@@ -7,6 +7,8 @@ import re
 import tempfile
 import string
 import shutil
+import stat
+from contextlib import ExitStack
 
 import episode_matcher as em
 
@@ -32,6 +34,7 @@ def validate(actions):
     if not actions:
         raise ValueError("No changes selected.")
     space = {}
+    names = {}
     sources, destinations, identities = set(), set(), set()
     for item in actions:
         src, dst = map(Path, (item["source"], item["destination"]))
@@ -51,7 +54,7 @@ def validate(actions):
         identities.add(identity)
         if src == dst:
             continue
-        if os.path.lexists(dst) or (dst.parent.exists() and any(em.path_key(p)==dk for p in dst.parent.iterdir())):
+        if os.path.lexists(dst) or em.name_in_folder(dst, names):
             raise ValueError(f"Destination exists: {dst}")
         ancestor = next(p for p in dst.parents if p.exists())
         if ancestor.stat().st_dev != fp["device"]:
@@ -110,7 +113,6 @@ def preview(plan, request):
         for item in actions:
             parent = next(p for p in Path(item["destination"]).parents if p.exists())
             item["copy"] = parent.stat().st_dev != item["fingerprint"]["device"]
-            item["allowFallback"] = True
     return validate(actions)
 
 
@@ -120,7 +122,7 @@ def reverse(journal):
     if sum(e["state"] == "intent" for e in entries) != len(completed):
         raise ValueError("Incomplete operation. Inspect the journal and rescan before proceeding.")
     return validate([dict(row=e["row"], source=e["destination"], destination=e["source"],
-                          fingerprint=e.get("result", e["fingerprint"]), copy=e.get("copy",False), allowFallback=e.get("allowFallback",False)) for e in reversed(completed)])
+                          fingerprint=e.get("result", e["fingerprint"]), copy=e.get("copy",False)) for e in reversed(completed)])
 
 
 def digest(actions):
@@ -149,19 +151,86 @@ def apply(actions, expected, parent, undo=False):
                 validate([item])
                 if item.get("copy"):
                     transfer(src, dst, item["fingerprint"])
+                    method = "verified transfer"
                 else:
-                    try:
-                        em.safe_move(src, dst, item["fingerprint"])
-                    except em.UnsupportedMove:
-                        if not item.get("allowFallback"):
-                            raise
-                        direct_transfer(src, dst, item["fingerprint"])
+                    method = rename_in_place(src, dst, item["fingerprint"])
             except Exception as exc:
                 record(item, "failed", error=str(exc))
                 raise ValueError(f"Rename stopped at {src.name}. {exc} "
                                  "Check Scan History → Recovery before retrying.") from exc
-            record(item, "renamed", result=em.fingerprint(dst))
+            record(item, "renamed", method=method, result=em.fingerprint(dst))
     return str(journal)
+
+
+def rename_in_place(src, dst, expected):
+    """Same mounted volume only. Never copy data or retry an uncertain rename."""
+    try:
+        return em.safe_move(src, dst, expected)
+    except em.UnsupportedMove:
+        pass
+    if dst.parent.stat().st_dev != expected["device"]:
+        raise ValueError("The destination volume changed. Preview again.")
+    if src.resolve() != src or dst.resolve() != dst or not em.unchanged(src, expected):
+        raise ValueError("Source or destination changed before rename.")
+    reserved_rename(src, dst, expected)
+    return "reserved rename"
+
+
+def reserved_rename(src, dst, expected):
+    """Reserve a name on shares lacking RENAME_EXCL. Do not run concurrent writers.
+
+    macOS can replace a reservation with a same-volume rename. This is not a
+    filesystem compare-and-swap. Another client must not replace the reservation
+    between its last identity check and rename.
+    """
+    marker = b"Episode Matcher reservation " + os.urandom(24).hex().encode()
+    with ExitStack() as stack:
+        def directory(path):
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            if os.fstat(fd).st_dev != expected["device"]:
+                raise ValueError("The mounted volume changed. Preview again.")
+            return fd
+
+        source = directory(src.parent)
+        target = source if src.parent == dst.parent else directory(dst.parent)
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+        with os.fdopen(os.open(dst.name, flags, 0o600, dir_fd=target), "wb") as stream:
+            stream.write(marker)
+            stream.flush()
+            identity = os.fstat(stream.fileno())
+
+        def owns_marker():
+            info = os.stat(dst.name, dir_fd=target, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != len(marker) or not os.path.samestat(info, identity):
+                return False
+            fd = os.open(dst.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=target)
+            with os.fdopen(fd, "rb") as check:
+                if not os.path.samestat(identity, os.fstat(fd)) or check.read(len(marker)+1) != marker:
+                    return False
+            return os.path.samestat(identity, os.stat(dst.name, dir_fd=target, follow_symlinks=False))
+
+        try:
+            if not em.unchanged(src, expected) or src.resolve() != src or dst.resolve() != dst:
+                raise ValueError("Source or destination changed during rename.")
+            if not owns_marker():
+                raise ValueError("Destination reservation changed. Check the share.")
+            os.rename(src.name, dst.name, src_dir_fd=source, dst_dir_fd=target)
+        except Exception:
+            # A disconnect can hide a successful rename. Never remove a video
+            # or retry with a copy when the server response is ambiguous.
+            try:
+                if owns_marker():
+                    os.unlink(dst.name, dir_fd=target)
+            except OSError:
+                pass
+            raise
+        current = em.fingerprint(dst)
+        # Some shares derive inode numbers from paths. Verify the sampled
+        # content and metadata and journal the new identity for undo.
+        keys = ("device", "size", "mtime_ns", "sample" if "sample" in expected else "inode")
+        if any(current[k] != expected[k] for k in keys) or os.path.lexists(src):
+            raise ValueError("Could not confirm the rename. Inspect both paths before retrying.")
 
 
 def full_hash(path):
@@ -253,7 +322,7 @@ def recover(journal):
         fp = done.get("result", entry["fingerprint"])
         if em.unchanged(dst, fp):
             actions.append(dict(row=entry["row"], source=str(dst), destination=str(src),
-                                fingerprint=fp, copy=entry.get("copy",False), allowFallback=entry.get("allowFallback",False)))
+                                fingerprint=fp, copy=entry.get("copy",False)))
     if not actions:
         raise ValueError("No unambiguous moves to restore. Check both folders and the journal. No files changed.")
     return validate(actions)

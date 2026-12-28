@@ -348,12 +348,9 @@ def command(q):
                 operations.transfer(test, target, fp)
                 message = "Transfer test passed. Enable Verified transfer in Naming for different volumes."
             else:
-                try:
-                    method = em.safe_move(test, target, fp)
-                    message = f"Rename test passed using {method}."
-                except em.UnsupportedMove:
-                    operations.direct_transfer(test, target, fp)
-                    message = "Copy test passed. This share needs Verified transfer in Naming."
+                method = operations.rename_in_place(test, target, fp)
+                operations.rename_in_place(target, test, em.fingerprint(target))
+                message = f"Rename and undo passed using {method}. No media copy needed."
         return {"message":f"{message} • {shutil.disk_usage(dest).free//10**9} GB free"}
     if op in {"models","download"}:
         from faster_whisper.utils import download_model

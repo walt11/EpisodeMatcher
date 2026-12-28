@@ -1,5 +1,7 @@
 """Run with a packaged worker and a writable test volume that rejects hard links."""
 import errno
+import hashlib
+import shutil
 import json
 import os
 from pathlib import Path
@@ -28,9 +30,22 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as scratch, tempfile.Temporary
     media.mkdir(parents=True)
     movie = media/"1.mkv"
     subtitle = media/"1.en.srt"
-    movie.write_bytes(bytes(range(256))*4096)
+    def checksum(path):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").digest()
+
+    tight = os.environ.get("EM_TEST_TIGHT_VOLUME") == "1"
+    if tight:
+        assert 128 <= shutil.disk_usage(media).free // 2**20 <= 192, "Use an empty 192 MiB test disk"
+    with movie.open("xb") as stream:
+        for _ in range(112 if tight else 1):
+            stream.write(bytes(range(256))*4096)
     subtitle.write_bytes(b"test subtitle")
-    before = [p.read_bytes() for p in (movie, subtitle)]
+    before = [checksum(p) for p in (movie, subtitle)]
+    if tight:
+        free = shutil.disk_usage(media).free
+        assert free < movie.stat().st_size
+        print(f"Video {movie.stat().st_size//2**20} MiB, free space {free//2**20} MiB")
     try:
         os.link(movie, media/"probe")
     except OSError as exc:
@@ -47,7 +62,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as scratch, tempfile.Temporary
     row = dict(id=1, source=str(movie), fingerprint=em.fingerprint(movie), status="high",
                candidates=[dict(episode=1, score=.95)])
     em.json_write(plan, dict(version=em.VERSION, input=str(media), output=None, metadata=meta, rows=[row]))
-    q = dict(plan=str(plan), selection={"1": 1}, transfer=True, sidecars=True)
+    q = dict(plan=str(plan), selection={"1": 1}, transfer=False, sidecars=True)
     if len(sys.argv) > 3:
         previous = Path(sys.argv[3]).resolve()
         old = dict(q, transfer=False)
@@ -63,19 +78,27 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as scratch, tempfile.Temporary
         q["reloadID"] = run("reload", plan=str(plan))["reloadID"]
     preview = run("preview", **q)
     assert len(preview["actions"]) == 2
+    assert not any(a.get("copy") for a in preview["actions"])
     result = run("apply", **q, digest=preview["digest"])
+    methods = [json.loads(line).get("method") for line in Path(result["journal"]).read_text().splitlines()
+               if json.loads(line)["state"] == "renamed"]
+    assert len(methods)==2 and all(m in {"reserved rename","exclusive rename","hard link"} for m in methods)
+    print("No media copies",methods)
     assert all(not p.exists() for p in (movie, subtitle))
-    assert [Path(a["destination"]).read_bytes() for a in preview["actions"]] == before
+    assert [checksum(Path(a["destination"])) for a in preview["actions"]] == before
     undo = dict(plan=str(plan), undo=result["journal"])
     run("apply", **undo, digest=run("preview", **undo)["digest"])
-    assert [p.read_bytes() for p in (movie, subtitle)] == before
+    assert [checksum(p) for p in (movie, subtitle)] == before
     saved = run("reload", plan=str(plan))
     assert saved["locations"]["1"]["source"] == str(movie)
+    q["transfer"] = True  # Old saved settings must not force a same-share copy.
     q["reloadID"] = saved["reloadID"]
-    result = run("apply", **q, digest=run("preview", **q)["digest"])
+    repeat = run("preview", **q)
+    assert not any(a.get("copy") for a in repeat["actions"])
+    result = run("apply", **q, digest=repeat["digest"])
     renamed = run("reload", plan=str(plan))
     assert renamed["locations"]["1"]["source"] == preview["actions"][0]["destination"]
     undo = dict(plan=str(plan), undo=result["journal"])
     run("apply", **undo, digest=run("preview", **undo)["digest"])
-    assert [p.read_bytes() for p in (movie, subtitle)] == before
-    print("Packaged folder test, verified transfer, reload after undo, reapply and second undo passed.")
+    assert [checksum(p) for p in (movie, subtitle)] == before
+    print("Packaged folder test, in-place rename, reload after undo, reapply and second undo passed.")

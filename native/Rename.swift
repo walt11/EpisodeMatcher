@@ -64,9 +64,9 @@ struct NamingOptions: View {
         ).padding(6)
       }
       Divider()
-      Toggle("Verified transfer for shares and other volumes", isOn: $transfer)
+      Toggle("Allow verified transfers between volumes", isOn: $transfer)
       Text(
-        "Allows a full copy if a share cannot rename safely. Requires free space. Checks the copy before removing the original."
+        "Files on the same mounted share are renamed in place. Only transfers to a different volume copy media."
       ).font(.caption)
       Toggle("Rename related subtitles, artwork and metadata", isOn: $sidecars)
       Text(
@@ -118,10 +118,12 @@ struct Confirmation: View {
     let rawActions = s.preview.list("actions")
     let actions = undo ? rawActions : previewOrder(rawActions, assignments: s.assigned, dvd: s.dvd)
     let changes = actions.filter { $0.text("source") != $0.text("destination") }.count
+    let copies = actions.filter { $0["copy"] as? Bool == true }
+    let bytes = copies.reduce(Int64(0)) { $0 + Int64($1.obj("fingerprint").num("size")) }
     VStack(alignment: .leading, spacing: 14) {
       PanelHeader(
         title: undo ? "Restore original filenames" : "Preview renames",
-        hint: "\(changes) files will change. Existing files won’t be overwritten.")
+        hint: "\(changes) files will change. Pause other apps that write to these folders during the rename.")
       if !s.preview.text("serverSummary").isEmpty {
         ScrollView {
           Text(s.preview.text("serverSummary")).frame(maxWidth: .infinity, alignment: .leading)
@@ -130,9 +132,11 @@ struct Confirmation: View {
           Toggle("I checked for existing episodes", isOn: $acknowledged)
         }
       }
-      if actions.contains(where: { $0["copy"] as? Bool == true || $0["allowFallback"] as? Bool == true }) {
+      if copies.isEmpty {
+        Label("Rename in place · No media copies", systemImage: "pencil").foregroundStyle(.green)
+      } else {
         Label(
-          "Verified transfer may create a visible copy. The original is removed only after verification.",
+          "Verified transfers · \(copies.count) files · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) to copy. Originals are removed after verification.",
           systemImage: "externaldrive"
         ).foregroundStyle(.orange)
       }
@@ -146,6 +150,9 @@ struct Confirmation: View {
         let from = actions[i].text("source")
         let to = actions[i].text("destination")
         VStack(alignment: .leading, spacing: 8) {
+          if !copies.isEmpty {
+            Text(actions[i]["copy"] as? Bool == true ? "Verified transfer" : "Rename in place").font(.caption.bold())
+          }
           pathLine("From", from, false)
           pathLine(from == to ? "Same" : "To", to, true)
         }.textSelection(.enabled).padding(.vertical, 8)

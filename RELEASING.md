@@ -73,7 +73,7 @@ PYTHONPATH=. PATH="$PWD/.build/vendor/media-tools:$PATH" .build/venv/bin/python 
 
 The test creates a temporary 43-minute MKV and uses simulated OpenSubtitles responses. It verifies that the two selected references match different halves, that the combined file stays in review, and that a missing selection stops the scan. The native smoke test checks TVmaze defaults, the guide comparison, manual subtitle selection and season isolation.
 
-To check a share that rejects hard links, pass the signed worker and a writable disposable test volume to the following script. A temporary exFAT volume exercises the verified-copy path on macOS. Use a mounted test share for server-specific coverage.
+To check a share that rejects hard links, pass the signed worker and a writable disposable test volume to the following script. A temporary exFAT volume exercises the reserved rename path on macOS. Use a mounted test share for server-specific coverage.
 
 ```bash
 .build/venv/bin/python scripts/share_smoke.py "$worker" "$TEST_VOLUME"
@@ -81,4 +81,6 @@ To check a share that rejects hard links, pass the signed worker and a writable 
 
 The script creates its own temporary media and isolated scan history. It checks the folder probe, rename, sidecar contents and undo.
 
-For 3.9 or later, the share test also reloads a saved scan after undo, reapplies it and restores both files. On a disposable volume without either exclusive rename or hard links, append the path to the 3.8.2 worker as a third argument. This first creates a failed 3.8.2 batch and verifies that the new worker can retry it with Verified transfer, using the existing plan.
+For 3.9 or later, the share test also reloads a saved scan after undo, reapplies it and restores both files. On a disposable volume without either exclusive rename or hard links, append the path to the 3.8.2 worker as a third argument. This first creates a failed 3.8.2 batch and verifies that the new worker can retry it using the existing plan without copying the media. Check the rename method in the journal.
+
+For 3.10 or later, set `EM_TEST_TIGHT_VOLUME=1` only with an empty disposable 192 MiB exFAT test volume. The test creates a 112 MiB video fixture, verifies there is insufficient room for a duplicate and compares content hashes after rename and undo. The second pass enables the saved Verified transfer option and checks that same-volume files still use in-place renames.

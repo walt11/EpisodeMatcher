@@ -19,7 +19,10 @@ Choose Scan History > Reload Matches to reuse a scan without matching again.
 Check the assignments and use Preview Renames before applying changes.
 History also offers Preview Undo for completed changes.
 Open Recovery to inspect interrupted moves before rescanning.
-For different volumes, select Verified Transfer in Naming. Back up your files.
+For a Finder network share, leave Rename location blank and run Test Folder
+Access. Check for “Rename in place” before confirming. Pause other writers
+during renames. Only transfers between volumes require Verified transfer.
+Back up your files.
 Configure optional scheduling and media servers in Settings.
 Watch folders scan while the app runs. They never rename automatically.
 

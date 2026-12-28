@@ -1,16 +1,20 @@
-Episode Matcher 3.9.0 • build 30900 • Apple Silicon • macOS 26+
+Episode Matcher 3.10.0 • build 31000 • Apple Silicon • macOS 26+
 
 Verification on the M1 build Mac
-* 147 source tests passed, including incomplete journals, corrupt copies,
+* 153 source tests passed, including incomplete journals, corrupt copies,
   unavailable storage, network failures and 500 synthetic title claims.
 * Numeric episode sorting passed for review navigation, duplicate
   numbers, unknown numbers, manual overrides, subtitle listings,
   guide comparisons, filename codes, sidecars and DVD order.
-* The 3.9.0 worker read a 3.8.2 scan and reversed its test rename.
+* The 3.10.0 worker read a 3.9.0 scan and reversed its test rename.
 * An exFAT RAM disk reproduced hard-link failure 45. The packaged worker
-  reloaded a failed 3.8.2 batch and renamed the video and subtitle using
-  verified transfer. Undo, reload, reapply and a second undo passed.
-  No live SMB or NAS share was mounted.
+  reloaded a failed 3.9.0 batch. A 112 MiB video and subtitle were
+  renamed in place with only 79 MiB free. Hash comparison, undo,
+  reload, reapply with Verified transfer on and a second undo passed.
+  Tests simulated a replaced reservation and a lost rename response.
+  No live SMB or NAS share was mounted. Avoid concurrent writers during
+  reserved renames because the marker check and rename are separate.
+* Cross-volume verified transfer and undo passed on an HFS+ RAM disk.
 * Native tests restored a review after a simulated restart, preserved
   manual choices for offline files and restored naming settings.
 * 128 ARM64-compatible native binaries passed dependency checks.

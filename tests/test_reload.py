@@ -36,7 +36,7 @@ class ReloadTests(TestCase):
 
     def test_failed_batch_retries_without_rescan(self):
         q = dict(selection={"1":1,"2":2})
-        with patch.object(em,"safe_move",side_effect=em.UnsupportedMove("unsupported")):
+        with patch.object(em,"safe_move",side_effect=OSError("unsupported")):
             with self.assertRaisesRegex(ValueError,"unsupported"):
                 self.rename(**q)
         state = self.call("reload")
@@ -62,7 +62,7 @@ class ReloadTests(TestCase):
         preview = self.call("preview", selection=q["selection"],reloadID=self.call("reload")["reloadID"])
         self.assertTrue(preview["noChanges"])
 
-    def test_undo_reapply_verified_copy(self):
+    def test_undo_reapply_reserved_rename(self):
         with patch.object(em,"safe_move",side_effect=em.UnsupportedMove("unsupported")):
             journal = self.rename(selection={"1":1},transfer=True)
             self.rename(undo=journal)

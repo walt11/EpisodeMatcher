@@ -514,6 +514,15 @@ def path_key(path):
     return unicodedata.normalize("NFC", str(path)).casefold()
 
 
+def name_in_folder(path, cache):
+    # A batch can contain dozens of files in the same NAS directory. List
+    # each directory once per preflight, then recheck before each move.
+    folder = path.parent
+    if folder not in cache:
+        cache[folder] = {path_key(p) for p in folder.iterdir()} if folder.exists() else set()
+    return path_key(path) in cache[folder]
+
+
 def mark_duplicates(rows):
     claims = collections.defaultdict(list)
     for row in rows:
@@ -731,6 +740,7 @@ def actions_for(plan, approvals, only_approved=False, name_for=None, allow_copy=
         if name_for:
             dest = dest.with_name(name_for(episodes[n]))
         selected.append((row, n, source, dest))
+    names = {}
     seen_source, seen_dest, seen_episode = set(), set(), set()
     for row, n, source, dest in selected:
         if n in seen_episode or path_key(dest) in seen_dest or path_key(source) in seen_source:
@@ -749,7 +759,7 @@ def actions_for(plan, approvals, only_approved=False, name_for=None, allow_copy=
         if os.path.lexists(dest):
             fail(f"Destination already exists: {dest}")
         # Case-insensitive collisions are rejected even on case-sensitive storage.
-        if dest.parent.exists() and any(path_key(p) == path_key(dest) for p in dest.parent.iterdir()):
+        if name_in_folder(dest, names):
             fail(f"Case-insensitive destination collision: {dest}")
         ancestor = dest.parent
         while not ancestor.exists():
@@ -802,11 +812,9 @@ def safe_move(source, dest, expected):
     try:
         os.link(source, dest, follow_symlinks=False)
     except OSError as exc:
-        if exc.errno not in unsupported:
+        if exc.errno not in unsupported | {errno.EPERM}:
             raise
-        raise UnsupportedMove(
-            "This share cannot rename safely in place. Enable Verified transfer in Naming "
-            "to allow a checked copy, then preview again.") from exc
+        raise UnsupportedMove("This volume lacks exclusive rename and hard link support.") from exc
     if not unchanged(dest, expected) or not unchanged(source, expected):
         fail(f"Source changed during hard-link operation; both names retained: {source}, {dest}")
     source.unlink()
