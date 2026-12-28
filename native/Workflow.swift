@@ -74,9 +74,12 @@ struct ReviewDraft: Codable {
   @MainActor init(store s: Store) {
     signature = s.planSignature
     transfer = s.transfer
-    assigned = s.assigned
-    verified = s.verified
-    skipped = s.skipped
+    // Keep choices for disconnected files until they can be verified again.
+    let prior = s.drafts[s.planPath]
+    let absent = prior?.signature == signature ? s.unavailableIDs : []
+    assigned = s.assigned.merging(prior?.assigned.filter { absent.contains($0.key) } ?? [:]) { a, _ in a }
+    verified = s.verified.merging(prior?.verified.filter { absent.contains($0.key) } ?? [:]) { a, _ in a }
+    skipped = s.skipped.union(prior?.skipped.filter { absent.contains(String($0)) } ?? [])
     focus = s.focus
     pattern = s.pattern
     dvd = s.dvd
@@ -222,16 +225,13 @@ extension Store {
     }
   }
   func openPlan(_ path: String) {
-    if planPath == path {
-      page = .review
-      return
+    perform("reload", ["plan": path]) { result in
+      self.display(result)
     }
+  }
+  func viewSavedResults(_ path: String) {
     perform("open", ["plan": path]) { result in
-      if result["used"] as? Bool == true {
-        self.fresh.remove(path)
-        self.drafts[path] = nil
-      }
-      self.display(result, history: !self.fresh.contains(path))
+      self.display(result, history: true)
     }
   }
   var conflicts: Set<Int> {

@@ -196,6 +196,37 @@ extension EpisodeMatcher {
     guard restored.skipped.contains(1), restored.verified["2"] == 2 else {
       throw RunError("Draft restart failed")
     }
+    // Simulate a completed rename, relaunch, a partially offline share and reconnect.
+    restored.transfer = true
+    restored.sidecars = true
+    restored.pattern = "{code}"
+    restored.dvd = "2,1,3,4"
+    restored.persistReview()
+    restored.fresh.remove(key)
+    restored.saveReviews()
+    let reopened = Store()
+    reopened.testReviewsURL = file
+    reopened.restoreReviews()
+    var reply: JSON = [
+      "path": key, "plan": s.plan, "reloadID": "saved",
+      "locations": ["1": ["source": "/example/1.mkv"], "3": ["source": "/example/3.mkv"]],
+      "excluded": ["2.mkv"],
+    ]
+    reopened.display(reply)
+    guard !reopened.historical, reopened.rows.count == 2, reopened.verified["2"] == nil,
+      reopened.unavailableIDs == ["2"], reopened.skipped.contains(1), reopened.fresh.contains(key)
+    else { throw RunError("Partial reload failed") }
+    reply["locations"] = [
+      "1": ["source": "/example/1.mkv"], "2": ["source": "/example/renamed.mkv"],
+      "3": ["source": "/example/3.mkv"],
+    ]
+    reply["excluded"] = [String]()
+    reopened.display(reply)
+    guard reopened.verified["2"] == 2, reopened.assigned["2"] == 2,
+      reopened.rows[1].text("source") == "/example/renamed.mkv", reopened.sidecars,
+      reopened.transfer, reopened.pattern == "{code}", reopened.dvd == "2,1,3,4"
+    else { throw RunError("Lost review choices after reloading history") }
+    print("History reload, disconnected rows, verified assignments and naming settings passed")
     var changed = s.plan
     changed["reference_count"] = 0
     restored.display(["path": key, "plan": changed])

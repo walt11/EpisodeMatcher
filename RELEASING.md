@@ -80,3 +80,5 @@ To check a share that rejects hard links, pass the signed worker and a writable 
 ```
 
 The script creates its own temporary media and isolated scan history. It checks the folder probe, rename, sidecar contents and undo.
+
+For 3.9 or later, the share test also reloads a saved scan after undo, reapplies it and restores both files. On a disposable volume without either exclusive rename or hard links, append the path to the 3.8.2 worker as a third argument. This first creates a failed 3.8.2 batch and verifies that the new worker can retry it with Verified transfer, using the existing plan.

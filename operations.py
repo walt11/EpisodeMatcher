@@ -92,7 +92,8 @@ def preview(plan, request):
         if absolute:
             return filename(pattern, meta, ep, offset+target, absolute=True)
         return filename(pattern, meta, ep, target)
-    selected = em.actions_for(plan,session.selected,True,name_for if mapping or pattern != DEFAULT else None, allow_copy=request.get("transfer", False))
+    selected = em.actions_for(plan,session.selected,True,name_for if mapping or pattern != DEFAULT else None, allow_copy=request.get("transfer", False),
+                              reloaded=bool(request.get("reloadID")))
     actions = []
     for row, number, src, dest in selected:
         actions.append(dict(row=row["id"], source=str(src), destination=str(dest), fingerprint=row["fingerprint"]))
@@ -256,3 +257,61 @@ def recover(journal):
     if not actions:
         raise ValueError("No unambiguous moves to restore. Check both folders and the journal. No files changed.")
     return validate(actions)
+
+
+def reload_matches(path, plan):
+    """Resolve only originals and completed moves tied to this scan's file identities."""
+    root = Path(plan["input"])
+    output = Path(plan["output"]) if plan.get("output") else None
+    rows = {r["id"]:r for r in plan["rows"]}
+    known = {n:{r["source"]:r["fingerprint"]} for n,r in rows.items()}
+    # A verified copy changes the inode. Follow the recorded result through
+    # subsequent renames and undos, never a filename-only match.
+    journals = sorted(path.parent.glob("*/rename-journal.jsonl"), key=lambda p:p.stat().st_mtime_ns)
+    for journal in journals:
+        if journal.resolve() != journal or not journal.parent.name.startswith(("rename-", "undo-")):
+            continue
+        for line in journal.read_text().splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                break  # interrupted final write
+            if not isinstance(entry, dict) or entry.get("state") != "renamed":
+                continue
+            locations = known.get(entry.get("row"))
+            if not locations or entry.get("source") not in locations:
+                continue  # unrelated sidecar
+            before = locations[entry["source"]]
+            after = entry.get("result", before)
+            if (entry.get("fingerprint") != before or not isinstance(after, dict)
+                    or any(after.get(k) != before[k] for k in ("size","sample") if k in before)):
+                continue
+            dst = Path(entry["destination"])
+            if dst.suffix.lower() == ".mkv" and (dst.is_relative_to(root) or
+                    (output and dst.is_relative_to(output))):
+                locations[str(dst)] = after
+
+    available, excluded = {}, []
+    for number, locations in known.items():
+        matches = []
+        try:
+            for name, fp in locations.items():
+                candidate = Path(name)
+                if not candidate.is_absolute() or candidate.resolve() != candidate:
+                    raise ValueError("Unsafe path")
+                try:
+                    candidate.lstat()
+                except FileNotFoundError:
+                    continue
+                if not em.unchanged(candidate, fp):
+                    raise ValueError("File changed")
+                matches.append(dict(source=name, fingerprint=fp))
+        except (ValueError, OSError, RuntimeError):
+            matches = []
+        if len(matches) == 1:
+            available[str(number)] = matches[0]
+        else:
+            excluded.append(Path(rows[number]["source"]).name)
+    if not available:
+        raise ValueError("No saved videos could be verified. Reconnect the original share or check Scan History → Recovery. Changed files need a new scan.")
+    return dict(locations=available, excluded=excluded, reloadID=digest([plan, available]))

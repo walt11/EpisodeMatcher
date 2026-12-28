@@ -69,6 +69,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert sub.read_text()=="keep me" and (media/"title1.mkv").is_file()
     if previous!=worker:
         print("Prior build plan and undo journal read successfully")
+    saved=run("reload",plan=result["path"])
+    assert len(saved["locations"])==2 and not saved["excluded"]
+    assert run("preview",reloadID=saved["reloadID"],**q)["actions"]==preview["actions"]
     # Simulate loss of the last journal write after a successful move.
     crash=run("apply",digest=run("preview",**q)["digest"],**q)
     journal=Path(crash["journal"])

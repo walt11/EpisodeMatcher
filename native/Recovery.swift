@@ -38,11 +38,11 @@ extension Store {
     do {
       let saved = try JSONDecoder().decode(SavedReviews.self, from: Data(contentsOf: reviewsURL))
       fresh = saved.paths.filter { FileManager.default.fileExists(atPath: $0) }
-      drafts = saved.drafts.filter { fresh.contains($0.key) }
+      drafts = saved.drafts.filter { FileManager.default.fileExists(atPath: $0.key) }
     } catch {
       try? FileManager.default.copyItem(
         at: reviewsURL, to: reviewsURL.appendingPathExtension(UUID().uuidString))
-      self.error = "Saved reviews could not be read. Open Scan History to rescan."
+      self.error = "Saved reviews could not be read. Use Reload Matches in Scan History."
     }
   }
   var unfinished: [(String, String)] {

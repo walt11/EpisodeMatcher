@@ -56,7 +56,7 @@ struct Dashboard: View {
               Date(timeIntervalSince1970: entry.num("date")).formatted(
                 date: .abbreviated, time: .shortened)
             ).foregroundStyle(.secondary)
-            Button(s.fresh.contains(entry.text("path")) ? "Resume" : "View") {
+            Button("Reload Matches") {
               s.openPlan(entry.text("path"))
             }.disabled(s.active)
           }

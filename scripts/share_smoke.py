@@ -16,8 +16,8 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as scratch, tempfile.Temporary
     root = Path(scratch).resolve()
     home = Path(temp).resolve()
 
-    def run(op, **payload):
-        result = subprocess.run([worker, "--desktop"], input=json.dumps(dict(op=op, **payload)),
+    def run(op, binary=worker, **payload):
+        result = subprocess.run([binary, "--desktop"], input=json.dumps(dict(op=op, **payload)),
                                 env={"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
                                 text=True, capture_output=True, timeout=60)
         event = json.loads(result.stdout.splitlines()[-1])
@@ -48,6 +48,19 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as scratch, tempfile.Temporary
                candidates=[dict(episode=1, score=.95)])
     em.json_write(plan, dict(version=em.VERSION, input=str(media), output=None, metadata=meta, rows=[row]))
     q = dict(plan=str(plan), selection={"1": 1}, transfer=True, sidecars=True)
+    if len(sys.argv) > 3:
+        previous = Path(sys.argv[3]).resolve()
+        old = dict(q, transfer=False)
+        receipt = run("preview", previous, **old)
+        try:
+            run("apply", previous, **old, digest=receipt["digest"])
+        except AssertionError as exc:
+            assert "Verified transfer" in str(exc), exc
+        else:
+            raise AssertionError("Expected a volume without exclusive rename or hard links")
+        assert movie.exists() and subtitle.exists()
+        print("Prior batch failed as expected with both sources retained.")
+        q["reloadID"] = run("reload", plan=str(plan))["reloadID"]
     preview = run("preview", **q)
     assert len(preview["actions"]) == 2
     result = run("apply", **q, digest=preview["digest"])
@@ -56,4 +69,13 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as scratch, tempfile.Temporary
     undo = dict(plan=str(plan), undo=result["journal"])
     run("apply", **undo, digest=run("preview", **undo)["digest"])
     assert [p.read_bytes() for p in (movie, subtitle)] == before
-    print("Packaged folder test, video and subtitle rename, content comparison and undo passed.")
+    saved = run("reload", plan=str(plan))
+    assert saved["locations"]["1"]["source"] == str(movie)
+    q["reloadID"] = saved["reloadID"]
+    result = run("apply", **q, digest=run("preview", **q)["digest"])
+    renamed = run("reload", plan=str(plan))
+    assert renamed["locations"]["1"]["source"] == preview["actions"][0]["destination"]
+    undo = dict(plan=str(plan), undo=result["journal"])
+    run("apply", **undo, digest=run("preview", **undo)["digest"])
+    assert [p.read_bytes() for p in (movie, subtitle)] == before
+    print("Packaged folder test, verified transfer, reload after undo, reapply and second undo passed.")

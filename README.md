@@ -18,11 +18,17 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 2. In **Set Up Scan**, drop a folder or choose individual MKVs from one folder. Use the checkboxes to exclude extras. **Include subfolders** controls which videos appear.
 3. Enter the series title and optional year, click **Find**, choose the series and set the season. For cached series, enter `tmdb:123` with the actual ID. Keep the current folders to rename in place. The menu beside **Scan Season** offers **Test Folder Access**, which tests renaming with disposable files.
 4. Open **Options** to import local subtitles, choose up to three reference versions per episode or adjust speech recognition. Choose **Local only** to avoid subtitle downloads. Each online reference may consume quota.
-5. Click **Scan Season** or queue multiple seasons. Scans never rename videos. **Scan History** reopens results. Unapplied drafts persist across restarts. Applied scans and older plans without a draft offer **Set Up Rescan**.
+5. Click **Scan Season** or queue multiple seasons. Scans never rename videos. Use **Scan History → Reload Matches** to reopen a saved scan for editing.
 6. In **Review Matches**, select **To Review** to focus on uncertain files. Compare the suggested episode, competing matches and dialogue. Click **Play at** to preview the matching section. Drag the time slider to generate a new 45-second preview, or choose **Open Original** for full playback.
 7. Choose an episode and click **Verify & Include** only after checking it, or choose **Skip File**. Unresolved videos stay excluded. Resolve any duplicate assignments. Use **Naming** for Plex or Jellyfin filenames and optional sidecars. **Preview Renames** shows the exact paths before confirmation.
 
 Review Matches sorts by assigned episode number, falling back to the top suggestion. Files without an episode appear last. **Next File to Review** follows this order. The Videos list recognizes season and episode codes in filenames. **Closest matches** stays ranked by confidence.
+
+### Reapply saved matches
+
+In **Scan History**, choose **Reload Matches** beside the season. The app checks the saved file fingerprints at their original paths and follows recorded renames and undos. It reuses the existing dialogue analysis without transcribing audio or downloading subtitles. Reconnect network storage before reloading. **Show Excluded** lists missing, changed or ambiguous videos. A file moved manually outside the recorded paths needs to be restored or rescanned.
+
+Review the assignments, adjust **Naming** if needed, then choose **Preview Renames**. Files already at the requested destination are omitted. Check **Recovery** for interrupted batches, especially if a video moved but its subtitle did not. No files change until you confirm. New reviews retain assignments, skips, manual verifications and naming settings after applying. Older scans without a saved draft use the original suggestions. Check those before proceeding. The history row’s menu still offers **View Original Results** and **Set Up Rescan**.
 
 ### Distinguish split and combined episodes
 

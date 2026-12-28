@@ -102,6 +102,15 @@ struct ReviewView: View {
           }
         }.padding(.horizontal, 18).padding(.vertical, 11)
         Divider()
+        if !s.reloadNotice.isEmpty && !s.historical {
+          HStack {
+            Label(s.reloadNotice, systemImage: "clock.arrow.circlepath").font(.callout)
+            Spacer()
+            if !s.unavailableIDs.isEmpty {
+              Button("Show Excluded…") { s.info = "These files are missing, changed or ambiguous. Reconnect the share or check Recovery, then reload again.\n\n" + s.excludedFiles.joined(separator: "\n") }
+            }
+          }.padding(.horizontal, 16).padding(.vertical, 7).background(.bar)
+        }
         let ids = visible
         GeometryReader { bounds in
           HStack(spacing: 0) {
@@ -231,9 +240,10 @@ struct ReviewView: View {
         Divider()
         HStack(spacing: 12) {
           if s.historical {
-            Label("Saved scan · Read only", systemImage: "lock").foregroundStyle(.secondary)
+            Label("Saved scan", systemImage: "clock").foregroundStyle(.secondary)
             Spacer()
-            Button("Set Up Rescan") { s.rescan(s.planPath) }.buttonStyle(.borderedProminent)
+            Button("Set Up Rescan") { s.rescan(s.planPath) }
+            Button("Reload Matches") { s.openPlan(s.planPath) }.buttonStyle(.borderedProminent)
           } else {
             Button("Naming…", systemImage: "slider.horizontal.3") { naming = true }
             if !s.conflicts.isEmpty {

@@ -110,6 +110,10 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   @Published var transfer = false
   @Published var recoveryOpen = false
   var planSignature = ""
+  var reloadID = ""
+  var unavailableIDs = Set<String>()
+  var excludedFiles = [String]()
+  @Published var reloadNotice = ""
   var testReviewsURL: URL?
   var testing: Bool { CommandLine.arguments.contains("--native-test") }
   var drafts = [String: ReviewDraft]()
@@ -167,7 +171,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
   var missing: [Int] { episodes.map { $0.int("episode") }.filter { !assigned.values.contains($0) } }
   var scoreCount: Int { rows.filter { $0.text("status") == "high" }.count }
   var isScan: Bool { busy == "scan" }
-  var canCancel: Bool { ["scan", "download", "search", "season", "listings", "providers"].contains(busy) }
+  var canCancel: Bool { ["scan", "download", "search", "season", "listings", "providers", "reload"].contains(busy) }
   func save(_ jobs: [Job], _ key: String) {
     guard !testing else { return }
     do { UserDefaults.standard.set(try JSONEncoder().encode(jobs), forKey: key) } catch {
@@ -278,7 +282,7 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     if !silent {
       note(
         [
-          "scan": "Scanning season…", "season": "Loading season details…",
+          "reload": "Checking saved videos…", "scan": "Scanning season…", "season": "Loading season details…",
           "providers": "Comparing episode guides…", "listings": "Searching OpenSubtitles…", "search": "Finding series…",
           "apply": "Updating filenames…",
           "preview": "Checking files…", "download": "Preparing download…",
@@ -437,6 +441,35 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     plan = result.obj("plan")
     planPath = result.text("path")
     planSignature = Self.signature(plan)
+    reloadID = result.text("reloadID")
+    unavailableIDs = []
+    excludedFiles = result["excluded"] as? [String] ?? []
+    reloadNotice = ""
+    if !reloadID.isEmpty {
+      fresh.insert(planPath)
+      let locations = result.obj("locations")
+      let available: [JSON] = rows.compactMap { original in
+        let id = String(original.int("id"))
+        let location = locations.obj(id)
+        guard !location.isEmpty else {
+          unavailableIDs.insert(id)
+          return nil
+        }
+        var row = original.merging(location) { _, new in new }
+        if original.text("source") != location.text("source") && drafts[planPath]?.signature != planSignature {
+          row["status"] = "review"
+          row["confidence"] = "Check previous rename"
+          row["reason"] = "Previously renamed without a saved draft. Verify the episode before changing this filename."
+        }
+        return row
+      }
+      plan["rows"] = available
+      let restored = drafts[planPath]?.signature == planSignature
+      reloadNotice = restored ? "Saved choices restored" : "Saved matches loaded · Review suggestions before renaming"
+      if !unavailableIDs.isEmpty {
+        reloadNotice += " · \(unavailableIDs.count) excluded"
+      }
+    }
     transfer = false
     historical = history
     skipped = []
@@ -454,6 +487,12 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
       reviewOrder.first(where: { $0.text("status") != "high" })?.int("id") ?? reviewOrder.first?.int("id") ?? 0
     pattern = UserDefaults.standard.string(forKey: "pattern") ?? defaultPattern
     if !history, let draft = drafts[planPath] { draft.restore(self) }
+    if !reloadID.isEmpty {
+      assigned = assigned.filter { !unavailableIDs.contains($0.key) }
+      verified = verified.filter { !unavailableIDs.contains($0.key) }
+      skipped = skipped.filter { !unavailableIDs.contains(String($0)) }
+      if focused.isEmpty { focus = reviewOrder.first?.int("id") ?? 0 }
+    }
     page = .review
     persistReview()
   }
@@ -625,9 +664,13 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     let q: JSON = [
       "plan": path.isEmpty ? planPath : path, "selection": assigned, "verified": verified,
       "recover": recover, "transfer": transfer, "pattern": pattern, "sidecars": sidecars,
-      "dvd": dvd, "undo": undo,
+      "dvd": dvd, "undo": undo, "reloadID": undo.isEmpty ? reloadID : "",
     ]
     perform("preview", q) { result in
+      if result["noChanges"] as? Bool == true {
+        self.info = "All included files already have the requested names. No changes needed."
+        return
+      }
       Task {
         self.preview = undo.isEmpty ? await self.compareLibrary(result) : result
         self.pending = q
@@ -643,7 +686,6 @@ func fileName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathCom
     persistReview()
     perform("apply", request) { [self] result in
       fresh.remove(request.text("plan"))
-      drafts[request.text("plan")] = nil
       if request["recover"] as? Bool == true { dismissedJournals.insert(request.text("undo")) }
       if request.text("plan") == planPath {
         historical = true

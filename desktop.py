@@ -386,11 +386,13 @@ def command(q):
             except (ValueError, KeyError, OSError):
                 continue
         return {"history":sorted(results,key=lambda x:-x["date"])}
-    if op in {"open","preview","apply"}:
+    if op in {"open","reload","preview","apply"}:
         path = Path(q["plan"])
         if not path.resolve().is_relative_to(CACHE.resolve()) or path.resolve()!=path or path.name!="rename-plan.json":
             raise ValueError("Choose an original plan from scan history.")
         plan = gui.ReviewSession.read(path).plan
+        if op == "reload":
+            return dict(path=str(path), plan=plan, **operations.reload_matches(path, plan))
         if op == "open":
             return {"path":str(path), "plan":plan, "used":any(path.parent.glob("*/rename-journal.jsonl"))}
         undo = bool(q.get("undo"))
@@ -401,7 +403,20 @@ def command(q):
                 raise ValueError("Select a completed rename journal.")
             actions = operations.recover(journal) if q.get("recover") else operations.reverse(journal)
         else:
+            if q.get("reloadID"):
+                checked = operations.reload_matches(path, plan)
+                if checked["reloadID"] != q["reloadID"]:
+                    raise ValueError("The saved files changed. Reload Matches and review again.")
+                locations = checked["locations"]
+                plan = dict(plan, rows=[dict(row, **locations[str(row["id"])]) for row in plan["rows"]
+                                        if str(row["id"]) in locations])
             actions = operations.preview(plan, q)
+            if q.get("reloadID"):
+                actions = [a for a in actions if a["source"] != a["destination"]]
+                if not actions:
+                    if op == "preview":
+                        return {"actions": [], "noChanges": True}
+                    raise ValueError("No pending changes. Preview again.")
         if op == "preview":
             return {"actions":actions,"digest":operations.digest(actions)}
         return {"journal":operations.apply(actions,q["digest"],path.parent,undo)}

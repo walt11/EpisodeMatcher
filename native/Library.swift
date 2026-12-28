@@ -67,7 +67,7 @@ struct QueueView: View {
                   JobTitle(job: item.job)
                   Spacer()
                   Text("\(item.count) videos").foregroundStyle(.secondary)
-                  Button(s.fresh.contains(item.path) ? "Review Matches" : "View Scan") {
+                  Button("Reload Matches") {
                     s.openPlan(item.path)
                   }.disabled(s.active)
                 }.padding(.vertical, 6)
@@ -185,8 +185,14 @@ struct HistoryView: View {
                 if !h.text("folder").isEmpty { FinderLink(path: h.text("folder")) }
               }
               Spacer()
-              Button("Set Up Rescan") { s.rescan(path) }
-              Button(fresh ? "Review Matches" : "View Results") { s.openPlan(path) }
+              Button("Reload Matches") { s.openPlan(path) }
+                .buttonStyle(.borderedProminent)
+                .help("Check saved files and reopen matches for editing without scanning")
+              Menu {
+                Button("View Original Results") { s.viewSavedResults(path) }
+                Button("Set Up Rescan") { s.rescan(path) }
+              } label: { Image(systemName: "ellipsis") }
+                .menuIndicator(.hidden).fixedSize().accessibilityLabel("Other scan actions")
             }
             ForEach(journals, id: \.self) { j in
               let rename = URL(fileURLWithPath: j).deletingLastPathComponent().lastPathComponent
@@ -209,7 +215,7 @@ struct HistoryView: View {
           if matches.isEmpty { ContentUnavailableView.search(text: filter) }
         }
         Divider()
-        Text("Saved drafts can be resumed. Rescan read-only results to make changes.").font(
+        Text("Reload Matches checks saved files without rescanning. Review and preview changes before renaming.").font(
           .callout
         )
         .foregroundStyle(.secondary).padding()

@@ -704,7 +704,7 @@ def parse_approvals(values):
     return approvals
 
 
-def actions_for(plan, approvals, only_approved=False, name_for=None, allow_copy=False):
+def actions_for(plan, approvals, only_approved=False, name_for=None, allow_copy=False, reloaded=False):
     meta = validate_metadata(plan["metadata"])
     episodes = {e["episode"]: e for e in meta["episodes"]}
     allowed = {r["id"] for r in plan["rows"]}
@@ -724,7 +724,8 @@ def actions_for(plan, approvals, only_approved=False, name_for=None, allow_copy=
         if n not in episodes:
             fail(f"Row {rid}: episode not in season metadata")
         source = Path(row["source"])
-        if not source.is_absolute() or not source.is_relative_to(folder) or source.suffix.lower() != ".mkv":
+        in_output = reloaded and root and source.is_relative_to(root)
+        if not source.is_absolute() or not (source.is_relative_to(folder) or in_output) or source.suffix.lower() != ".mkv":
             fail(f"Row {rid}: unexpected source path")
         dest = destination(meta, episodes[n], source, root)
         if name_for:
