@@ -2,6 +2,7 @@
 """Local, conservative TV episode matching for MakeMKV output."""
 import argparse
 import collections
+import errno
 import getpass
 import gc
 import html
@@ -757,18 +758,58 @@ def actions_for(plan, approvals, only_approved=False, name_for=None, allow_copy=
     return selected
 
 
+class UnsupportedMove(ValueError):
+    """The filesystem cannot publish a name without replacing an existing file."""
+
+
+def exclusive_rename(source, dest):
+    """macOS renamex_np refuses collisions in the filesystem operation itself."""
+    if sys.platform != "darwin":
+        raise OSError(errno.ENOTSUP, "Exclusive rename unavailable")
+    import ctypes
+    rename = ctypes.CDLL(None, use_errno=True).renamex_np
+    rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    # Darwin sys/stdio.h: RENAME_EXCL | RENAME_NOFOLLOW_ANY
+    if rename(os.fsencode(source), os.fsencode(dest), 0x04 | 0x10):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(source), None, str(dest))
+
+
 def safe_move(source, dest, expected):
     if not unchanged(source, expected):
         fail(f"Source changed before move: {source}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.resolve() != dest or source.resolve() != source:
         fail("Symlink path appeared before move")
-    # Atomic no-clobber hard link then unlink. If interrupted, both names
-    # may remain, but the underlying data is not lost.
-    os.link(source, dest, follow_symlinks=False)
+    if os.path.lexists(dest):
+        raise FileExistsError(errno.EEXIST, "Destination already exists", str(dest))
+    unsupported = {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS}
+    try:
+        exclusive_rename(source, dest)
+    except OSError as exc:
+        if exc.errno not in unsupported:
+            raise
+    else:
+        if not unchanged(dest, expected):
+            fail(f"Rename completed but verification failed. Inspect {dest} before continuing.")
+        return "exclusive rename"
+
+    # Only try a second method after a definite unsupported-operation response.
+    if dest.resolve() != dest or source.resolve() != source or not unchanged(source, expected):
+        fail("Path or source changed before move")
+    try:
+        os.link(source, dest, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno not in unsupported:
+            raise
+        raise UnsupportedMove(
+            "This share cannot rename safely in place. Enable Verified transfer in Naming "
+            "to allow a checked copy, then preview again.") from exc
     if not unchanged(dest, expected) or not unchanged(source, expected):
         fail(f"Source changed during hard-link operation; both names retained: {source}, {dest}")
     source.unlink()
+    return "hard link"
 
 
 def cmd_apply(a):

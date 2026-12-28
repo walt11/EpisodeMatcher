@@ -1,12 +1,16 @@
-Episode Matcher 3.8.1 • build 30801 • Apple Silicon • macOS 26+
+Episode Matcher 3.8.2 • build 30802 • Apple Silicon • macOS 26+
 
 Verification on the M1 build Mac
-* 128 source tests passed, including incomplete journals, corrupt copies,
+* 138 source tests passed, including incomplete journals, corrupt copies,
   unavailable storage, network failures and 500 synthetic title claims.
 * Numeric episode sorting passed for review navigation, duplicate
   numbers, unknown numbers, manual overrides, subtitle listings,
   guide comparisons, filename codes, sidecars and DVD order.
-* The 3.8.1 worker read a 3.8.0 scan and reversed its test rename.
+* The 3.8.2 worker read a 3.8.1 scan and reversed its test rename.
+* An exFAT RAM disk reproduced hard-link failure 45. The packaged worker
+  tested folder access and renamed a video and subtitle with verified
+  transfer. Both contents and undo passed. Cross-volume transfer to the
+  same test disk also passed. No live SMB or NAS share was mounted.
 * 128 ARM64-compatible native binaries passed dependency checks.
 * App and disk image passed Developer ID signature checks. A copy from
   the mounted image passed the native interface and worker tests.

@@ -339,13 +339,22 @@ def command(q):
     if op == "volume":
         src = directory(q["folder"])
         dest = directory(q["output"]) if q.get("output") else src
-        if src.stat().st_dev != dest.stat().st_dev:
-            return {"message":"Different volumes. Enable Verified Transfer in Naming. Destination must support hard links."}
         with tempfile.TemporaryDirectory(dir=src) as a, tempfile.TemporaryDirectory(dir=dest) as b:
             test = Path(a)/"check"
+            target = Path(a if src == dest else b)/"test"
             test.write_text("Episode Matcher")
-            em.safe_move(test, Path(b)/"test", em.fingerprint(test))
-        return {"message":f"Write and hard-link checks passed • {shutil.disk_usage(dest).free//10**9} GB free"}
+            fp = em.fingerprint(test)
+            if src.stat().st_dev != dest.stat().st_dev:
+                operations.transfer(test, target, fp)
+                message = "Transfer test passed. Enable Verified transfer in Naming for different volumes."
+            else:
+                try:
+                    method = em.safe_move(test, target, fp)
+                    message = f"Rename test passed using {method}."
+                except em.UnsupportedMove:
+                    operations.direct_transfer(test, target, fp)
+                    message = "Copy test passed. This share needs Verified transfer in Naming."
+        return {"message":f"{message} • {shutil.disk_usage(dest).free//10**9} GB free"}
     if op in {"models","download"}:
         from faster_whisper.utils import download_model
         if op == "download":

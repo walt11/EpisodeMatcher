@@ -16,7 +16,7 @@ Episode Matcher identifies TV episodes ripped with MakeMKV by comparing dialogue
 
 1. Open **Settings**. For TMDB or guide comparisons, enter a [TMDB](https://www.themoviedb.org/settings/api) read token or API key. For online reference downloads, add your [OpenSubtitles](https://www.opensubtitles.com/) API key and login. Leave the account fields empty to reuse an existing saved login. **Check Keychain** tests access with a temporary item.
 2. In **Set Up Scan**, drop a folder or choose individual MKVs from one folder. Use the checkboxes to exclude extras. **Include subfolders** controls which videos appear.
-3. Enter the series title and optional year, click **Find**, choose the series and set the season. For cached series, enter `tmdb:123` with the actual ID. Keep the current folders to rename in place. The menu beside **Scan Season** offers **Test Folder Access**, which creates and removes a temporary file and hard link.
+3. Enter the series title and optional year, click **Find**, choose the series and set the season. For cached series, enter `tmdb:123` with the actual ID. Keep the current folders to rename in place. The menu beside **Scan Season** offers **Test Folder Access**, which tests renaming with disposable files.
 4. Open **Options** to import local subtitles, choose up to three reference versions per episode or adjust speech recognition. Choose **Local only** to avoid subtitle downloads. Each online reference may consume quota.
 5. Click **Scan Season** or queue multiple seasons. Scans never rename videos. **Scan History** reopens results. Unapplied drafts persist across restarts. Applied scans and older plans without a draft offer **Set Up Rescan**.
 6. In **Review Matches**, select **To Review** to focus on uncertain files. Compare the suggested episode, competing matches and dialogue. Click **Play at** to preview the matching section. Drag the time slider to generate a new 45-second preview, or choose **Open Original** for full playback.
@@ -52,13 +52,17 @@ For example, a confirmed match for `D1_t03.mkv` might become `Example Series (20
 ## Naming and recovery
 
 - The filename pattern supports `{show}`, `{code}` and `{title}`. Keep the episode code. DVD order is optional. For a three-episode disc with broadcast episode 2 first, use `2,1,3`. Matching remains based on dialogue. The order affects output numbering only.
-- Sidecar handling is opt-in. Matching filenames such as `D1_t03.en.srt` retain their language suffix. Review every proposed path before confirming. The destination must support hard links.
+- Sidecar handling is opt-in. Matching filenames such as `D1_t03.en.srt` retain their language suffix. Review every proposed path before confirming.
 - **Scan History → Preview Undo** reverses completed moves after checking fingerprints and collisions. For an interrupted rename or undo, open **Scan History → Recovery**. Inspect the journal, then preview rollback of verified moves. If both names exist or neither copy can be verified, the app leaves them alone. Dismissing the reminder keeps the journal. The app never overwrites a destination.
 - Intro and credit filtering uses timing. Extra audio windows help distinguish ambiguous matches. Possible bonus or combined files are flagged heuristically. Verify these manually. The app does not split videos.
 
+### Network shares
+
+For files already on a share, leave **Rename location** blank. Run **Test Folder Access** from the menu beside Scan Season. If the share lacks both exclusive rename and hard links, enable **Naming → Verified transfer** before previewing. This option permits an exclusive copy to the final name on shares without safe rename support. Allow space for a second copy and pause media library scans while copying. An interrupted copy may leave a partial destination alongside the original. Inspect both files and **Scan History → Recovery** before retrying. The app never overwrites an existing destination.
+
 ### Verified transfer
 
-For a different destination volume, enable **Naming → Verified transfer**. This stages each file on the destination, flushes it and compares the complete SHA-256 hashes of both copies. It publishes without overwriting an existing file and checks identity again before removing the source. Undo also requires both volumes and sufficient space. Keep backups. A batch is a series of individual moves and can stop partway through. Normal same-volume moves use hard links. New scan fingerprints sample the beginning, middle and end of a file along with its size, modification time, inode and device. Changes outside the samples can escape detection if all metadata also matches.
+For a different destination volume, enable **Naming → Verified transfer**. This stages each file on the destination, flushes it and compares the complete SHA-256 hashes of both copies. It publishes without overwriting an existing file and checks identity again before removing the source. Undo also requires both volumes and sufficient space. Keep backups. A batch is a series of individual moves and can stop partway through. Same-volume moves first try an exclusive macOS rename, then a hard link if exclusive renames are unsupported. New scan fingerprints sample the beginning, middle and end of a file along with its size, modification time, inode and device. Changes outside the samples can escape detection if all metadata also matches.
 
 ### Season review and metadata
 

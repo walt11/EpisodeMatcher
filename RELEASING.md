@@ -72,3 +72,11 @@ PYTHONPATH=. PATH="$PWD/.build/vendor/media-tools:$PATH" .build/venv/bin/python 
 ```
 
 The test creates a temporary 43-minute MKV and uses simulated OpenSubtitles responses. It verifies that the two selected references match different halves, that the combined file stays in review, and that a missing selection stops the scan. The native smoke test checks TVmaze defaults, the guide comparison, manual subtitle selection and season isolation.
+
+To check a share that rejects hard links, pass the signed worker and a writable disposable test volume to the following script. A temporary exFAT volume exercises the verified-copy path on macOS. Use a mounted test share for server-specific coverage.
+
+```bash
+.build/venv/bin/python scripts/share_smoke.py "$worker" "$TEST_VOLUME"
+```
+
+The script creates its own temporary media and isolated scan history. It checks the folder probe, rename, sidecar contents and undo.

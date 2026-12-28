@@ -64,9 +64,9 @@ struct NamingOptions: View {
         ).padding(6)
       }
       Divider()
-      Toggle("Verified transfer across volumes", isOn: $transfer)
+      Toggle("Verified transfer for shares and other volumes", isOn: $transfer)
       Text(
-        "Checks the entire copy before removing the original. The destination must support hard links."
+        "Allows a full copy if a share cannot rename safely. Requires free space. Checks the copy before removing the original."
       ).font(.caption)
       Toggle("Rename related subtitles, artwork and metadata", isOn: $sidecars)
       Text(
@@ -130,9 +130,9 @@ struct Confirmation: View {
           Toggle("I checked for existing episodes", isOn: $acknowledged)
         }
       }
-      if actions.contains(where: { $0["copy"] as? Bool == true }) {
+      if actions.contains(where: { $0["copy"] as? Bool == true || $0["allowFallback"] as? Bool == true }) {
         Label(
-          "Verified transfer will delete each original after checking its copy.",
+          "Verified transfer may create a visible copy. The original is removed only after verification.",
           systemImage: "externaldrive"
         ).foregroundStyle(.orange)
       }

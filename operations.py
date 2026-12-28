@@ -109,6 +109,7 @@ def preview(plan, request):
         for item in actions:
             parent = next(p for p in Path(item["destination"]).parents if p.exists())
             item["copy"] = parent.stat().st_dev != item["fingerprint"]["device"]
+            item["allowFallback"] = True
     return validate(actions)
 
 
@@ -118,7 +119,7 @@ def reverse(journal):
     if sum(e["state"] == "intent" for e in entries) != len(completed):
         raise ValueError("Incomplete operation. Inspect the journal and rescan before proceeding.")
     return validate([dict(row=e["row"], source=e["destination"], destination=e["source"],
-                          fingerprint=e.get("result", e["fingerprint"]), copy=e.get("copy",False)) for e in reversed(completed)])
+                          fingerprint=e.get("result", e["fingerprint"]), copy=e.get("copy",False), allowFallback=e.get("allowFallback",False)) for e in reversed(completed)])
 
 
 def digest(actions):
@@ -148,10 +149,16 @@ def apply(actions, expected, parent, undo=False):
                 if item.get("copy"):
                     transfer(src, dst, item["fingerprint"])
                 else:
-                    em.safe_move(src, dst, item["fingerprint"])
+                    try:
+                        em.safe_move(src, dst, item["fingerprint"])
+                    except em.UnsupportedMove:
+                        if not item.get("allowFallback"):
+                            raise
+                        direct_transfer(src, dst, item["fingerprint"])
             except Exception as exc:
                 record(item, "failed", error=str(exc))
-                raise ValueError(f"Rename stopped. Inspect {journal} and rescan. {exc}") from exc
+                raise ValueError(f"Rename stopped at {src.name}. {exc} "
+                                 "Check Scan History → Recovery before retrying.") from exc
             record(item, "renamed", result=em.fingerprint(dst))
     return str(journal)
 
@@ -159,6 +166,33 @@ def apply(actions, expected, parent, undo=False):
 def full_hash(path):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         return hashlib.file_digest(stream, "sha256").digest()
+
+
+def direct_transfer(src, dst, expected):
+    """Last resort for shares without exclusive rename or links. Never replace a file."""
+    if dst.resolve() != dst or src.resolve() != src or not em.unchanged(src, expected):
+        raise ValueError("Path or source changed before transfer.")
+    if shutil.disk_usage(dst.parent).free < expected["size"] + 64*1024**2:
+        raise ValueError("Insufficient space for verified transfer.")
+    with os.fdopen(os.open(src, os.O_RDONLY | os.O_NOFOLLOW), "rb") as reader:
+        with dst.open("xb") as writer:
+            try:
+                shutil.copyfileobj(reader, writer, length=1024*1024)
+                writer.flush()
+                os.fsync(writer.fileno())
+                # Some volumes assign the persistent file ID on the first write.
+                created = os.fstat(writer.fileno())
+            except OSError as exc:
+                raise ValueError(f"Transfer interrupted. Original retained. Check partial file {dst}.") from exc
+    if not os.path.samestat(created, dst.lstat()) or dst.resolve() != dst:
+        raise ValueError("Destination changed. Original retained.")
+    shutil.copystat(src, dst, follow_symlinks=False)
+    checked = em.fingerprint(dst)
+    if (not os.path.samestat(created, dst.lstat()) or checked["size"] != expected["size"]
+            or full_hash(dst) != full_hash(src) or src.resolve() != src or dst.resolve() != dst
+            or not em.unchanged(dst, checked) or not em.unchanged(src, expected)):
+        raise ValueError("Transfer verification failed. Both files retained.")
+    src.unlink()
 
 
 def transfer(src, dst, expected):
@@ -176,7 +210,12 @@ def transfer(src, dst, expected):
         checked = em.fingerprint(temp)
         if dst.resolve() != dst or src.resolve() != src or not em.unchanged(src, expected):
             raise ValueError("Path changed during transfer.")
-        os.link(temp, dst, follow_symlinks=False)
+        try:
+            em.safe_move(temp, dst, checked)
+        except em.UnsupportedMove:
+            # Release the staged copy before allocating the final file.
+            temp.unlink()
+            return direct_transfer(src, dst, expected)
         if not em.unchanged(dst, checked) or not em.unchanged(src, expected):
             raise ValueError("File changed. Both copies retained.")
         src.unlink()
@@ -213,7 +252,7 @@ def recover(journal):
         fp = done.get("result", entry["fingerprint"])
         if em.unchanged(dst, fp):
             actions.append(dict(row=entry["row"], source=str(dst), destination=str(src),
-                                fingerprint=fp, copy=entry.get("copy",False)))
+                                fingerprint=fp, copy=entry.get("copy",False), allowFallback=entry.get("allowFallback",False)))
     if not actions:
         raise ValueError("No unambiguous moves to restore. Check both folders and the journal. No files changed.")
     return validate(actions)
